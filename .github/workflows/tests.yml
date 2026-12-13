@@ -1,0 +1,26 @@
+name: Tests
+
+# Runs the offline test suite when code changes (the bot's own hourly data commits don't trigger
+# workflows, so this only runs for your edits and pull requests). Nothing is posted.
+on:
+  push:
+    paths: ["**.py", "requirements.txt", ".github/workflows/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt pytest pyflakes
+      - run: python -m pyflakes esx_bot.py market.py analytics.py recap.py reports.py publish.py
+      - run: python -m pytest -q tests

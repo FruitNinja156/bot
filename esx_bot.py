@@ -21,7 +21,7 @@ Usage:
   python esx_bot.py --send x             # ...to X (Twitter), in a compact 280-character format
   python esx_bot.py --send all           # ...to every platform whose token is set
 
-Requires: pip install requests
+Requires: pip install -r requirements.txt
 """
 import argparse
 import csv
@@ -238,18 +238,45 @@ class ESXClient:
                 self._nonce = None  # expired nonce - fetch a fresh one and retry once
                 continue
             r.raise_for_status()
-            payload = json.loads(r.text.strip())  # response has leading blank lines
-            if not payload.get("success"):
-                raise ESXError(f"ESX returned an error: {payload.get('data')}")
-            return [
-                {
-                    "symbol": row["symbol"],
-                    "price": float(row["price"]),
-                    "change_pct": float(row.get("change") or 0),
-                }
-                for row in payload["data"]
-            ]
+            try:
+                payload = json.loads(r.text.strip())  # response has leading blank lines
+            except ValueError:
+                raise ESXError(f"ESX ticker didn't return JSON (HTTP {r.status_code}, {len(r.text)} chars).")
+            if not isinstance(payload, dict) or not payload.get("success"):
+                raise ESXError(f"ESX returned an error: {str(payload.get('data') if isinstance(payload, dict) else payload)[:200]}")
+            return parse_ticker(payload.get("data"))
         raise ESXError("Request rejected even with a fresh nonce.")
+
+
+def _number(value):
+    """'1,302.32' / '1302.32' / 1302.32 / '+0.5%' -> float."""
+    return float(str(value).replace(",", "").replace("%", "").strip())
+
+
+SYMBOL_RE = re.compile(r"^[A-Z0-9]{2,20}$")
+
+
+def parse_ticker(data):
+    """Validate the ticker rows. Bad rows are dropped (and reported); if nothing usable is left,
+    raise instead of posting an empty or garbled update."""
+    rows, dropped = [], []
+    for row in data if isinstance(data, list) else []:
+        try:
+            sym = str(row["symbol"]).strip().upper()
+            price = _number(row["price"])
+            change = _number(row.get("change") or 0)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            dropped.append(str(row)[:80])
+            continue
+        if not SYMBOL_RE.match(sym) or not (price > 0) or abs(change) > 100:
+            dropped.append(str(row)[:80])
+            continue
+        rows.append({"symbol": sym, "price": price, "change_pct": change})
+    if dropped:
+        print(f"Ignored {len(dropped)} malformed ticker row(s): {dropped[:3]}", file=sys.stderr)
+    if not rows:
+        raise ESXError("The ESX ticker returned no usable prices - nothing posted.")
+    return rows
 
 
 def print_table(rows, fetched_at):
@@ -359,10 +386,17 @@ def _load_state():
         return {}
 
 
+def write_json_atomic(path, data):
+    """Write JSON via a temporary file, so a crash mid-write can't leave a half-written file."""
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    os.replace(tmp, path)
+
+
 def _save_state(state):
     try:
-        with open(STATE_FILE, "w") as f:
-            json.dump(state, f)
+        write_json_atomic(STATE_FILE, state)
     except OSError:
         pass  # rotation/dedupe just won't persist; posting still works
 
@@ -516,23 +550,54 @@ def build_x_posts(rows, fetched_at, template_index, session=None):
     return ["\n".join([f"{header} ({i}/{len(posts)})", ""] + chunk) for i, chunk in enumerate(posts, 1)]
 
 
+def redact(text):
+    """Remove every configured secret from a message before it is printed or raised.
+    (requests puts the full URL - which for Telegram contains the bot token - in its errors.)"""
+    text = str(text)
+    for secret in (TELEGRAM_BOT_TOKEN, LINKEDIN_ACCESS_TOKEN, X_API_KEY, X_API_SECRET,
+                   X_ACCESS_TOKEN, X_ACCESS_TOKEN_SECRET):
+        if secret and len(secret) >= 6:
+            text = text.replace(secret, "***")
+    return re.sub(r"/bot\d+:[\w-]+", "/bot***", text)
+
+
+def telegram_call(method, data, files=None, timeout=60):
+    """Call a Telegram Bot API method. Retries on rate limits (429, honouring retry_after),
+    server errors and dropped connections. Errors never contain the token."""
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        raise ESXError("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be set to post to Telegram.")
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/{method}"
+    data = {"chat_id": TELEGRAM_CHAT_ID, **data}
+    desc = "no answer"
+    for attempt in range(4):
+        wait = 5 * (attempt + 1)
+        try:
+            for f in (files or {}).values():  # rewind file objects before a re-send
+                if hasattr(f[1], "seek"):
+                    f[1].seek(0)
+            r = requests.post(url, data=data, files=files, timeout=timeout)
+        except (requests.ConnectionError, requests.Timeout) as e:
+            desc = redact(type(e).__name__)
+        else:
+            try:
+                j = r.json()
+            except ValueError:
+                j = {"ok": False, "description": r.text[:200]}
+            if j.get("ok"):
+                return j.get("result")
+            desc = redact(j.get("description") or f"HTTP {r.status_code}")
+            if r.status_code == 429:
+                wait = int((j.get("parameters") or {}).get("retry_after") or wait) + 1
+            elif r.status_code < 500:
+                break  # a real rejection (bad chat id, caption too long...): retrying won't help
+        if attempt < 3:
+            time.sleep(min(wait, 60))
+    raise ESXError(f"Telegram rejected {method}: {desc}")
+
+
 def send_telegram(text):
     """Post text to the Telegram chat/channel configured above."""
-    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
-        raise ESXError("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be set to use --send.")
-    r = requests.post(
-        f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage",
-        data={"chat_id": TELEGRAM_CHAT_ID, "text": text[:4096], "disable_web_page_preview": True},
-        timeout=20,
-    )
-    try:
-        ok = r.json().get("ok")
-        desc = r.json().get("description")
-    except ValueError:
-        ok, desc = False, r.text[:200]
-    if not ok:
-        # Never echo the URL: it contains the token.
-        raise ESXError(f"Telegram rejected the message: {desc}")
+    telegram_call("sendMessage", {"text": text[:4096], "disable_web_page_preview": True}, timeout=20)
 
 
 # LinkedIn post text uses "little text format": these characters must be backslash-escaped,
@@ -548,35 +613,51 @@ def send_linkedin(text):
     """Publish text as a LinkedIn post."""
     if not LINKEDIN_ACCESS_TOKEN:
         raise ESXError("LINKEDIN_ACCESS_TOKEN must be set to post to LinkedIn.")
-    auth = {"Authorization": f"Bearer {LINKEDIN_ACCESS_TOKEN}"}
+    linkedin_create_post(text)
 
-    author = LINKEDIN_AUTHOR_URN
-    if not author:
-        r = requests.get("https://api.linkedin.com/v2/userinfo", headers=auth, timeout=20)
-        if r.status_code == 401:
-            raise ESXError("LinkedIn token is expired or invalid - generate a new one (it lasts 60 days) "
-                           "and update the LINKEDIN_ACCESS_TOKEN secret.")
-        r.raise_for_status()
-        author = f"urn:li:person:{r.json()['sub']}"
 
-    r = requests.post(
-        "https://api.linkedin.com/rest/posts",
-        headers={**auth, "LinkedIn-Version": LINKEDIN_VERSION,
-                 "X-Restli-Protocol-Version": "2.0.0", "Content-Type": "application/json"},
-        json={
-            "author": author,
-            "commentary": _linkedin_escape(text[:3000]),  # LinkedIn's post length limit
-            "visibility": "PUBLIC",
-            "distribution": {"feedDistribution": "MAIN_FEED", "targetEntities": [],
-                             "thirdPartyDistributionChannels": []},
-            "lifecycleState": "PUBLISHED",
-            "isReshareDisabledByAuthor": False,
-        },
-        timeout=20,
-    )
+LINKEDIN_EXPIRED = ("LinkedIn token is expired or invalid - generate a new one (it lasts 60 days) "
+                    "and update the LINKEDIN_ACCESS_TOKEN secret.")
+
+
+def linkedin_headers(json_body=True):
+    h = {"Authorization": f"Bearer {LINKEDIN_ACCESS_TOKEN}", "LinkedIn-Version": LINKEDIN_VERSION,
+         "X-Restli-Protocol-Version": "2.0.0"}
+    if json_body:
+        h["Content-Type"] = "application/json"
+    return h
+
+
+def linkedin_author():
+    """The URN posts are published as: LINKEDIN_AUTHOR_URN, or the token's own member."""
+    if LINKEDIN_AUTHOR_URN:
+        return LINKEDIN_AUTHOR_URN
+    r = requests.get("https://api.linkedin.com/v2/userinfo",
+                     headers={"Authorization": f"Bearer {LINKEDIN_ACCESS_TOKEN}"}, timeout=20)
     if r.status_code == 401:
-        raise ESXError("LinkedIn token is expired or invalid - generate a new one (it lasts 60 days) "
-                       "and update the LINKEDIN_ACCESS_TOKEN secret.")
+        raise ESXError(LINKEDIN_EXPIRED)
+    r.raise_for_status()
+    return f"urn:li:person:{r.json()['sub']}"
+
+
+def linkedin_create_post(text, content=None, author=None):
+    """Publish a LinkedIn post; content = {"media": {...}} for an image or document post."""
+    if not LINKEDIN_ACCESS_TOKEN:
+        raise ESXError("LINKEDIN_ACCESS_TOKEN must be set to post to LinkedIn.")
+    body = {
+        "author": author or linkedin_author(),
+        "commentary": _linkedin_escape(text[:3000]),  # LinkedIn's post length limit
+        "visibility": "PUBLIC",
+        "distribution": {"feedDistribution": "MAIN_FEED", "targetEntities": [],
+                         "thirdPartyDistributionChannels": []},
+        "lifecycleState": "PUBLISHED",
+        "isReshareDisabledByAuthor": False,
+    }
+    if content:
+        body["content"] = content
+    r = requests.post("https://api.linkedin.com/rest/posts", headers=linkedin_headers(), json=body, timeout=30)
+    if r.status_code == 401:
+        raise ESXError(LINKEDIN_EXPIRED)
     if r.status_code not in (200, 201):
         try:
             msg = r.json().get("message", r.text[:200])
@@ -589,11 +670,34 @@ def _x_configured():
     return all([X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_TOKEN_SECRET])
 
 
-def _x_create(auth, text, reply_to=None):
+def x_auth():
+    if not _x_configured():
+        raise ESXError("X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN and X_ACCESS_TOKEN_SECRET must all be set.")
+    from requests_oauthlib import OAuth1  # only needed for X
+    return OAuth1(X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_TOKEN_SECRET)
+
+
+def _x_create(auth, text, reply_to=None, media_ids=None):
     body = {"text": text}
     if reply_to:
         body["reply"] = {"in_reply_to_tweet_id": reply_to}
-    return requests.post("https://api.x.com/2/tweets", json=body, auth=auth, timeout=20)
+    if media_ids:
+        body["media"] = {"media_ids": list(media_ids)}
+    return requests.post("https://api.x.com/2/tweets", json=body, auth=auth, timeout=30)
+
+
+def x_check(r, what="post"):
+    """Turn an X API answer into a clear error (or return the JSON)."""
+    if r.status_code == 401:
+        raise ESXError("X rejected the keys (401). Re-check all four X secrets.")
+    if r.status_code == 402:
+        raise ESXError("X says payment required (402): add credits in the X Developer Console.")
+    if r.status_code == 403:
+        raise ESXError(f"X refused the {what} (403): {_x_error(r)}. If it mentions permissions, set the "
+                       "app to 'Read and write' and regenerate the access token + secret.")
+    if r.status_code not in (200, 201):
+        raise ESXError(f"X rejected the {what} ({r.status_code}): {_x_error(r)}")
+    return r.json()
 
 
 def _x_error(r):
@@ -606,11 +710,7 @@ def _x_error(r):
 
 def send_x(parts):
     """Post to X. Multiple parts are threaded; if X refuses the reply, they're posted separately."""
-    if not _x_configured():
-        raise ESXError("X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN and X_ACCESS_TOKEN_SECRET must all be set.")
-    from requests_oauthlib import OAuth1  # only needed for X
-    auth = OAuth1(X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_TOKEN_SECRET)
-
+    auth = x_auth()
     previous_id = None
     for i, text in enumerate(parts):
         r = _x_create(auth, text, reply_to=previous_id)
@@ -636,12 +736,22 @@ PLATFORMS = {
 }
 
 
-def send_everywhere(posts, targets):
-    """Send to each target; one platform failing doesn't stop the others."""
-    if targets == ["all"]:
+class PostError(ESXError):
+    """Prices were fetched fine, but at least one platform refused the post."""
+
+
+def resolve_targets(targets):
+    """['all'] -> every configured platform; otherwise the names given."""
+    if not targets or targets == ["all"]:
         targets = [name for name, (_, configured) in PLATFORMS.items() if configured()]
         if not targets:
-            raise ESXError("No platforms configured - set the Telegram, LinkedIn and/or X secrets.")
+            raise PostError("No platforms configured - set the Telegram, LinkedIn and/or X secrets.")
+    return targets
+
+
+def send_everywhere(posts, targets):
+    """Send to each target; one platform failing doesn't stop the others."""
+    targets = resolve_targets(targets)
     failures, posted = [], []
     for name in targets:
         if name not in PLATFORMS:
@@ -651,11 +761,12 @@ def send_everywhere(posts, targets):
             PLATFORMS[name][0](posts)
             posted.append(name)
             print(f"✅ Posted to {name.upper() if name == 'x' else name.capitalize()}.")
-        except (requests.RequestException, ESXError) as e:
-            print(f"❌ {name.upper() if name == 'x' else name.capitalize()} failed: {e}", file=sys.stderr)
-            failures.append(f"{name}: {e}")
+        except (requests.RequestException, ESXError, ImportError) as e:
+            msg = redact(e)
+            print(f"❌ {name.upper() if name == 'x' else name.capitalize()} failed: {msg}", file=sys.stderr)
+            failures.append(f"{name}: {msg}")
     if failures:
-        err = ESXError("Some posts failed -> " + " | ".join(failures))
+        err = PostError("Some posts failed -> " + " | ".join(failures))
         err.posted_somewhere = bool(posted)
         raise err
 
@@ -663,7 +774,7 @@ def send_everywhere(posts, targets):
 def append_csv(path, rows, fetched_at):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     new = not os.path.exists(path)
-    with open(path, "a", newline="") as f:
+    with open(path, "a", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         if new:
             w.writerow(["fetched_at_utc", "symbol", "price_etb", "change_pct"])
@@ -760,8 +871,13 @@ def main():
         except ESXUnreachable as e:
             print(f"Error: {e}", file=sys.stderr)
             sys.exit(3)  # exit code 3 = esx.et unreachable, nothing was posted (the workflow retries)
+        except PostError as e:
+            # exit code 4 = prices fetched and saved, but a platform failed. NOT retried by the
+            # workflow: a retry would repeat the post on the platforms that did get it.
+            print(f"Error: {redact(e)}", file=sys.stderr)
+            sys.exit(4)
         except (requests.RequestException, ESXError) as e:
-            sys.exit(f"Error: {e}")
+            sys.exit(f"Error: {redact(e)}")
         return
 
     interval = max(args.watch, 5) * 60  # be gentle with the exchange's server
@@ -769,7 +885,7 @@ def main():
         try:
             run_once(client, args)
         except (requests.RequestException, ESXError) as e:
-            print(f"[{datetime.now():%H:%M}] fetch failed: {e}", file=sys.stderr)
+            print(f"[{datetime.now():%H:%M}] fetch failed: {redact(e)}", file=sys.stderr)
         print()
         time.sleep(interval)
 

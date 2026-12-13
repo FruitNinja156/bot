@@ -4,67 +4,102 @@ on:
   # Runs are started by cron-job.org (see README), because GitHub's own scheduler wasn't
   # firing for this repo. Each cron-job.org job sends a "mode" telling the bot what to do:
   #   9:00 AM EAT   snapshot  -> 🌅 PRE-OPENING post (last close), always posts
+  #                             + last week's recap if Friday's run missed it (Mondays only)
+  #                             + a monthly/quarterly/half-year/annual PDF report when one is due
   #   9:35 AM EAT   hourly    -> 🔔 OPENING post (any hourly run before 10:00 EAT)
   #   10 AM-3 PM    hourly    -> ⏱️ HOURLY UPDATE posts
   #   (opening + hourly posts are skipped if prices haven't changed since the last post)
   #   3:45 PM EAT   close     -> 🏁 CLOSING post, always posts
-  #                             + daily recap image (and weekly on Fridays) saved to reports/
-  #   (button only) recap       -> rebuild the recap images now, nothing posted
+  #                             + daily recap image posted (not on holidays)
+  #                             + weekly recap image posted on Fridays
+  #   (button only) recap     -> rebuild today's recap images (posted only if "publish" is ticked)
+  #   (button only) report    -> build a PDF report for "period" (posted only if "publish" is ticked)
   # Don't also add a "schedule:" section here, or posts could happen twice.
+  # No new cron-job.org jobs are needed for the recaps and reports.
   #
   # Bot exit codes:
   #   0 = OK
   #   1 = esx.et answered but the page didn't have the ticker nonce (layout changed, or the
   #       site served a different/blocked page). A debug snapshot is uploaded as an artifact.
   #   3 = esx.et unreachable
-  # Codes 1 and 3 both trigger a retry on a fresh server (max 3 attempts in total).
+  #   4 = prices fetched and saved, but a platform refused the post (e.g. expired LinkedIn token)
+  # Codes 1 and 3 trigger a retry on a fresh server (max 3 attempts in total). Code 4 does NOT:
+  # a retry would repeat the post on the platforms that already got it.
+  #
+  # Optional settings (Settings -> Secrets and variables -> Actions -> Variables tab):
+  #   RECAP_TARGETS        where daily/weekly recap images go, e.g. "telegram linkedin" (default: all)
+  #   REPORT_TARGETS       where PDF reports go (default: all configured platforms)
+  #   REPORTS_AUTOPUBLISH  "false" = build due reports but don't post them, so you can review the
+  #                        PDF first and then post it with the "report" button (default: true)
   workflow_dispatch:
     inputs:
       mode:
-        description: "close = closing post, hourly = opening/hourly post if prices changed, snapshot = pre-opening post, recap = rebuild recap images only (no post)"
+        description: "close = closing post, hourly = opening/hourly post if prices changed, snapshot = pre-opening post, recap = rebuild recap images, report = build a PDF report"
         type: choice
-        options: [close, hourly, snapshot, recap]
+        options: [close, hourly, snapshot, recap, report]
         default: close
+      period:
+        description: "report mode only: 2026-11 (month), 2026-Q4, 2026-H1 or 2026. Empty = whatever is due today."
+        default: ""
+      publish:
+        description: "recap/report mode only: also post the images/PDF"
+        type: boolean
+        default: false
       attempt:
         description: "Leave as 1. Used by the bot itself to retry on a fresh server if esx.et is unreachable."
         default: "1"
 
 permissions:
-  contents: write # lets the job save the template rotation + price history back to the repo
+  contents: write # lets the job save the template rotation, price history and reports back to the repo
   actions: write  # lets the job start itself again on a fresh server if esx.et was unreachable
 
-concurrency: esx-post
+concurrency:
+  group: esx-post
+  cancel-in-progress: false
 
 jobs:
   post:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    env:
+      # Workflow inputs are passed as environment variables and never pasted into scripts,
+      # so nothing typed into the Run workflow form can be executed as a shell command.
+      MODE: ${{ inputs.mode }}
+      ATTEMPT: ${{ inputs.attempt }}
+      PERIOD: ${{ inputs.period }}
+      PUBLISH: ${{ inputs.publish }}
+      RECAP_TARGETS: ${{ vars.RECAP_TARGETS }}
+      REPORT_TARGETS: ${{ vars.REPORT_TARGETS }}
+      REPORTS_AUTOPUBLISH: ${{ vars.REPORTS_AUTOPUBLISH }}
+      PYTHONIOENCODING: utf-8
+      # >>> API keys are added HERE, via the repo's Secrets (never in this file). <<<
+      # Settings -> Secrets and variables -> Actions -> New repository secret
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      LINKEDIN_ACCESS_TOKEN: ${{ secrets.LINKEDIN_ACCESS_TOKEN }} # expires every 60 days
+      LINKEDIN_AUTHOR_URN: ${{ secrets.LINKEDIN_AUTHOR_URN }}     # optional, leave unset
+      X_API_KEY: ${{ secrets.X_API_KEY }}                         # X (Twitter): all four
+      X_API_SECRET: ${{ secrets.X_API_SECRET }}                   # come from the X Developer
+      X_ACCESS_TOKEN: ${{ secrets.X_ACCESS_TOKEN }}               # Console. Each post costs
+      X_ACCESS_TOKEN_SECRET: ${{ secrets.X_ACCESS_TOKEN_SECRET }} # ~$0.015 in X credits.
     steps:
-      - uses: actions/checkout@v5
+      # Actions are pinned to exact commits (the tag is in the comment) so a moved tag can't
+      # change what runs with access to the secrets.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"
+          cache: pip # reuses downloaded packages between runs (faster starts)
 
       - run: pip install -r requirements.txt
 
       - name: Fetch prices and post
         id: post
-        env:
-          # >>> API keys are added HERE, via the repo's Secrets (never in this file). <<<
-          # Settings -> Secrets and variables -> Actions -> New repository secret
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          LINKEDIN_ACCESS_TOKEN: ${{ secrets.LINKEDIN_ACCESS_TOKEN }} # expires every 60 days
-          LINKEDIN_AUTHOR_URN: ${{ secrets.LINKEDIN_AUTHOR_URN }}     # optional, leave unset
-          X_API_KEY: ${{ secrets.X_API_KEY }}                         # X (Twitter): all four
-          X_API_SECRET: ${{ secrets.X_API_SECRET }}                   # come from the X Developer
-          X_ACCESS_TOKEN: ${{ secrets.X_ACCESS_TOKEN }}               # Console. Each post costs
-          X_ACCESS_TOKEN_SECRET: ${{ secrets.X_ACCESS_TOKEN_SECRET }} # ~$0.015 in X credits.
         run: |
-          set +e   # capture the bot's exit code (3 = esx.et unreachable, 1 = nonce not found; nothing posted)
+          set +e   # capture the bot's exit code (see the table at the top)
           HOUR=$(TZ=Africa/Addis_Ababa date +%-H)   # current hour in Ethiopia, e.g. 9 or 14
-          case "${{ inputs.mode }}" in
+          case "$MODE" in
             snapshot)                           # 9:00 AM: pre-opening post (last close)
               echo "Pre-opening post."
               python esx_bot.py --send telegram --session preopen --csv data/prices.csv ;;
@@ -72,8 +107,8 @@ jobs:
               if [ "$HOUR" -lt 10 ]; then SESSION=opening; else SESSION=hourly; fi
               echo "Trading-hours post ($SESSION), only if prices changed."
               python esx_bot.py --send telegram --skip-if-unchanged --session $SESSION --csv data/prices.csv ;;
-            recap)                              # button only: images below, no post
-              echo "Recap only: nothing posted." ;;
+            recap|report)                       # buttons: handled by the steps below, no price post
+              echo "$MODE only: no price post." ;;
             *)                                  # close (3:45 PM) or the Run workflow button
               echo "Closing post."
               python esx_bot.py --send all --session closing --csv data/prices.csv ;;
@@ -90,7 +125,7 @@ jobs:
       # The bot itself also saves what IT received to debug/homepage-bot.html (exit code 1 only).
       # NOTE: if esx_bot.py fetches a different URL than https://esx.et/, change ESX_URL below.
       # If the curl and bot pages differ, esx.et treats the bot's User-Agent differently: try
-      # setting ESX_USER_AGENT in the "Fetch prices and post" env.
+      # setting ESX_USER_AGENT in the job's env.
       - name: Diagnose esx.et (only if the bot failed with exit code 1 or 3)
         if: failure() && (steps.post.outputs.code == '1' || steps.post.outputs.code == '3')
         continue-on-error: true
@@ -127,37 +162,72 @@ jobs:
       - name: Upload homepage snapshot
         if: failure() && (steps.post.outputs.code == '1' || steps.post.outputs.code == '3')
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: esx-homepage-debug
           path: debug/
           retention-days: 7
 
-      # Recap images for you to post manually: saved to reports/, never posted automatically.
-      # If this step fails, the posts above are unaffected.
-      - name: Build recap images (saved to reports/, not posted)
+      # Closing run: daily recap image (and the weekly one on Fridays), posted to RECAP_TARGETS.
+      # Posted only when today's closing prices were actually fetched (exit 0, or 4 = saved but a
+      # platform failed) or on the last retry, so a failed attempt never posts a stale recap.
+      # A day identical to the previous close (holiday) is saved but not posted.
+      # If this step fails, the price posts above are unaffected.
+      - name: Recap images (daily, + weekly on Fridays)
         if: always() && (inputs.mode == 'close' || inputs.mode == 'recap')
         continue-on-error: true
+        env:
+          CODE: ${{ steps.post.outputs.code }}
         run: |
-          pip install -q "matplotlib>=3.8"
-          python recap.py --daily
-          if [ "$(TZ=Africa/Addis_Ababa date +%u)" = "5" ] || [ "${{ inputs.mode }}" = "recap" ]; then
-            python recap.py --weekly   # Fridays: Monday-Friday recap
+          if [ "$MODE" = "recap" ]; then
+            FLAGS="--daily --weekly"
+            if [ "$PUBLISH" = "true" ]; then FLAGS="$FLAGS --publish"; fi
+          else
+            FLAGS="--auto"
+            if [ "$CODE" = "0" ] || [ "$CODE" = "4" ] || [ "$ATTEMPT" = "3" ]; then
+              FLAGS="$FLAGS --publish"
+            else
+              echo "Closing prices not fetched on this attempt: building recaps, not posting them."
+            fi
           fi
+          python recap.py $FLAGS
+
+      # Pre-opening run: catch up on a missed weekly recap, then the periodic PDF report that is
+      # due today, if any (one per morning: month, then quarter, half-year, year).
+      - name: Missed weekly recap + due PDF report
+        if: always() && inputs.mode == 'snapshot'
+        continue-on-error: true
+        run: |
+          status=0
+          python recap.py --catch-up --publish || status=1
+          python reports.py --due --publish || status=1
+          exit $status
+
+      # Button: build (and optionally post) one report.
+      - name: PDF report (button)
+        if: always() && inputs.mode == 'report'
+        run: |
+          args=()   # an array, so the typed period is passed as ONE argument (reports.py validates it)
+          if [ -n "$PERIOD" ]; then args+=(--period "$PERIOD"); else args+=(--due); fi
+          if [ "$PUBLISH" = "true" ]; then args+=(--publish); fi
+          python reports.py "${args[@]}"
 
       # Committing each run keeps the template rotation going between runs, builds your
       # price history, and counts as repo activity (GitHub pauses schedules after 60 idle days).
+      # data/published.json remembers what was already posted, so retries never double-post.
       # (debug/ is deliberately NOT added here, so snapshots never get committed.)
-      - name: Save rotation state and price history
+      - name: Save rotation state, price history and reports
         if: always() # keep history + rotation even if one platform failed
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .esx_post_state.json data/prices.csv 2>/dev/null || true
+          git add .esx_post_state.json data/prices.csv data/published.json 2>/dev/null || true
           if [ -d reports ]; then git add reports; fi
           git diff --cached --quiet || git commit -m "ESX snapshot $(date -u '+%F %H:%M') UTC"
-          git pull --rebase --quiet || true  # in case you edited files on GitHub during the run
-          git push
+          for i in 1 2 3; do  # in case you edited files on GitHub during the run
+            git pull --rebase --quiet && git push && break
+            sleep 5
+          done
 
       # esx.et sometimes refuses connections from some GitHub servers (exit code 3), and may
       # also serve a different page to some of them (exit code 1: nonce not found). In both
@@ -169,8 +239,8 @@ jobs:
         if: failure() && (steps.post.outputs.code == '3' || steps.post.outputs.code == '1') && inputs.attempt != '3'
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
-          next=$(( ${{ inputs.attempt || '1' }} + 1 ))
+          case "$ATTEMPT" in 1|"") next=2 ;; 2) next=3 ;; *) echo "Unexpected attempt value - not retrying."; exit 0 ;; esac
           echo "esx.et was unreachable or returned an unexpected page - starting attempt $next of 3 on a fresh server."
-          gh workflow run esx-post.yml --repo "${{ github.repository }}" --ref main \
-            -f mode="${{ inputs.mode }}" -f attempt="$next"
+          gh workflow run esx-post.yml --repo "$REPO" --ref main -f mode="$MODE" -f attempt="$next"

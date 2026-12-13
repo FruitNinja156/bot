@@ -1,1 +1,103 @@
+# BirrN ESX bot
 
+Posts Ethiopian Securities Exchange (ESX) prices to Telegram, LinkedIn and X, builds daily and
+weekly recap images, and publishes monthly / quarterly / mid-year / annual PDF market reports.
+Everything runs on GitHub Actions, triggered by cron-job.org.
+
+## What goes out, and when (Addis Ababa time)
+
+| Time | cron-job.org `mode` | What happens |
+|---|---|---|
+| 9:00 AM | `snapshot` | 🌅 Pre-opening post (Telegram). On Mondays, last week's recap if Friday's run missed it. A **PDF report** if one is due (see below). |
+| 9:35 AM | `hourly` | 🔔 Opening post, only if prices changed |
+| 10 AM – 3 PM | `hourly` | ⏱️ Hourly posts, only if prices changed |
+| 3:45 PM | `close` | 🏁 Closing post (all platforms), then the **daily recap image**, plus the **weekly recap image** on Fridays |
+
+No new cron-job.org jobs are needed: recaps and reports ride on the existing `snapshot` and `close` runs.
+
+**Daily recap** – posted after the closing post. Skipped (but still saved) on a holiday, i.e. when
+the day's prices are identical to the previous close.
+
+**Weekly recap** – posted on Friday after the daily one. If Friday's run failed, Monday's 9:00 run posts it.
+
+**PDF reports** (`reports.py`) – about 10 pages each: cover, executive summary written from the
+numbers, equal-weighted ESX index and market breadth, equity performance table, price paths, risk
+(volatility, drawdown), correlation and week-by-week / month-by-month heat map, interbank rate and
+T-bills, new listings, the longer-term view since data started, and methodology + disclaimer.
+Each comes with a 1080×1350 summary card and caption.
+
+| Report | Covers | Goes out |
+|---|---|---|
+| Monthly | calendar month | first 9:00 AM run after the month ends |
+| Quarterly | Jan–Mar, Apr–Jun, Jul–Sep, Oct–Dec | next morning after the monthly |
+| Mid-year | Jan–Jun (H2 = Jul–Dec) | next morning after the quarterly |
+| Annual | calendar year | next morning after the half-year |
+
+One report per morning, so at year end December, Q4, H2 and the annual report go out on four
+consecutive mornings. A report is skipped if fewer than 60% of the period's weekdays have data
+(this is why H2 2026 and the 2026 annual report won't go out automatically: recording started on
+23 Sep 2026). You can still build or post any period with the **report** button.
+
+Where things are posted:
+
+| | Telegram | LinkedIn | X |
+|---|---|---|---|
+| Recap image | photo + caption | image post | image + short caption |
+| PDF report | summary card + the PDF file | document post (swipeable PDF carousel) | summary card + short caption |
+
+Everything posted is recorded in `data/published.json`, so a re-run or retry never posts the same
+item twice to the same platform.
+
+## Running things by hand
+
+GitHub → **Actions → ESX price post → Run workflow**:
+
+- `recap`: rebuild today's recap images. Tick **publish** to post them too.
+- `report`: build a PDF report. Put `2026-11`, `2026-Q4`, `2026-H1` or `2026` in **period**
+  (empty = whatever is due today). Tick **publish** to post it. The files appear in `reports/`.
+
+On your own computer:
+
+```powershell
+pip install -r requirements.txt
+python esx_bot.py                          # print current prices (posts nothing)
+python recap.py --daily --weekly           # build today's recap images into reports/
+python reports.py --period 2026-11         # build the November 2026 report into reports/monthly/
+python reports.py --list-due               # which report would go out today, and why (not)
+python -m pytest -q tests                  # offline tests, post nothing
+```
+
+## Settings
+
+**Secrets** (Settings → Secrets and variables → Actions → *Secrets*): `TELEGRAM_BOT_TOKEN`,
+`TELEGRAM_CHAT_ID`, `LINKEDIN_ACCESS_TOKEN` (expires every 60 days), optional `LINKEDIN_AUTHOR_URN`,
+and the four X keys `X_API_KEY`, `X_API_SECRET`, `X_ACCESS_TOKEN`, `X_ACCESS_TOKEN_SECRET`.
+A platform without its secrets is simply skipped.
+
+**Variables** (same page, *Variables* tab), all optional:
+
+| Variable | Default | Example |
+|---|---|---|
+| `RECAP_TARGETS` | all configured platforms | `telegram linkedin` |
+| `REPORT_TARGETS` | all configured platforms | `telegram linkedin` |
+| `REPORTS_AUTOPUBLISH` | `true` | `false` = build due reports without posting, so you can review the PDF first, then post it with the `report` button + publish |
+
+## Exit codes (in the Actions log)
+
+`0` OK · `1` esx.et served an unexpected page (retried on a fresh server, debug snapshot saved) ·
+`3` esx.et unreachable (retried) · `4` prices saved but a platform refused the post, e.g. an
+expired LinkedIn token (not retried, so nothing is posted twice).
+
+## Files
+
+| File | What it does |
+|---|---|
+| `esx_bot.py` | fetches the ticker, writes `data/prices.csv`, posts text updates |
+| `market.py` | reads the price history; classifies equities / T-bills / rates |
+| `recap.py` | daily and weekly recap images |
+| `analytics.py` | period statistics (index, returns, volatility, drawdown, breadth, correlation) |
+| `reports.py` | PDF reports, summary cards, "what's due" logic |
+| `publish.py` | image/PDF posting to Telegram, LinkedIn, X, with double-post protection |
+| `tests/` | offline tests (run automatically on GitHub when code changes) |
+
+All analytics are descriptive. Reports and recaps carry "informational only, not investment advice".
