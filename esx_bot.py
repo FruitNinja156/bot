@@ -597,9 +597,12 @@ def telegram_call(method, data, files=None, timeout=60):
     raise ESXError(f"Telegram rejected {method}: {desc}")
 
 
-def send_telegram(text):
-    """Post text to the Telegram chat/channel configured above."""
-    telegram_call("sendMessage", {"text": text[:4096], "disable_web_page_preview": True}, timeout=20)
+def send_telegram(text, html_mode=False):
+    """Post text to the Telegram chat/channel configured above (HTML formatting if html_mode)."""
+    data = {"text": text[:4096], "disable_web_page_preview": True}
+    if html_mode:
+        data["parse_mode"] = "HTML"
+    telegram_call("sendMessage", data, timeout=20)
 
 
 # LinkedIn post text uses "little text format": these characters must be backslash-escaped,
@@ -732,7 +735,8 @@ def send_x(parts):
 
 # name -> (send function taking the built posts, "is it configured?" check)
 PLATFORMS = {
-    "telegram": (lambda p: send_telegram(p["full"]), lambda: bool(TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID)),
+    "telegram": (lambda p: send_telegram(p["tg"], html_mode=True) if p.get("tg") else send_telegram(p["full"]),
+                 lambda: bool(TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID)),
     "linkedin": (lambda p: send_linkedin(p["full"]), lambda: bool(LINKEDIN_ACCESS_TOKEN)),
     "x": (lambda p: send_x(p["x"]), _x_configured),
 }
@@ -824,25 +828,50 @@ def run_once(client, args):
 
 
 def _regular_update(rows, now, args):
-    if args.send is not None and args.skip_if_unchanged and prices_unchanged_since_last_post(rows):
-        print("Prices unchanged since the last post - saved, not posted.")
+    import textpost
+    state = _load_state()
+    today = now.astimezone(POST_TZ).date().isoformat()
+    posted_on = state.get("posted_on") or {}
+    session = args.session
+    sending = args.send is not None
+    # Pre-opening and closing go out once a day, however often the job is triggered.
+    if sending and session in ("preopen", "closing") and posted_on.get(session) == today:
+        print(f"{session} post already sent today - saved, not posted.")
         return
-    if args.post or args.send is not None:
+    key = textpost.price_key(rows)
+    if sending and args.skip_if_unchanged and state.get("last_prices") == key:
+        print("Equity prices and the interbank rate are unchanged since the last post - saved, not posted.")
+        return
+    # 'Market Open' only for the first live post of the day; later ones are updates.
+    if session == "opening" and posted_on.get("opening") == today:
+        session = "hourly"
+    if args.post or sending:
+        last = None
+        if state.get("last_prices"):
+            last = {"prices": state["last_prices"], "label": state.get("last_label"), "date": state.get("last_date")}
+        tg, plain = textpost.build(rows, now, session, getattr(args, "csv", None), last)
         idx = args.template if args.template is not None else _next_template_index()
-        posts = {"full": build_post(rows, now, idx, args.session),
-                 "x": build_x_posts(rows, now, idx, args.session)}
-        print(posts["full"] + "\n")
+        posts = {"tg": tg, "full": plain, "x": build_x_posts(rows, now, idx, session)}
+        print(plain + "\n")
         for i, part in enumerate(posts["x"], 1):
             print(f"--- X version, post {i}/{len(posts['x'])} ({x_length(part)}/{X_MAX_CHARS} chars) ---")
             print(part + "\n")
-        if args.send is not None:
+        if sending:
+            def remember():
+                st = _load_state()
+                st["last_prices"] = key
+                st["last_label"] = "last close" if session == "preopen" else textpost.clock(now)
+                st["last_date"] = today
+                st.setdefault("posted_on", {})[session] = today
+                _save_state(st)
+                remember_posted(rows)
             try:
                 send_everywhere(posts, args.send or ["telegram"])
             except ESXError as e:
                 if getattr(e, "posted_somewhere", False):
-                    remember_posted(rows)  # at least one platform got it; don't repeat it there
+                    remember()  # at least one platform got it; don't repeat it there
                 raise
-            remember_posted(rows)
+            remember()
     else:
         print_table(rows, now)
 

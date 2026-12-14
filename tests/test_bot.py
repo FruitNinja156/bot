@@ -315,3 +315,40 @@ def test_data_dir_is_configurable(tmp_path):
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env,
                          cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))).stdout.split()
     assert all(p.startswith(str(tmp_path)) for p in out) and len(out) == 3
+
+
+# ---- hourly text posts ----------------------------------------------------------------------------
+def test_text_post_layout(history):
+    import textpost
+    now = datetime(2026, 11, 30, 8, 0, tzinfo=timezone.utc)  # 11:00 AM EAT
+    rows = [{"symbol": "AAA", "price": 121.0, "change_pct": 0.83}, {"symbol": "BBB", "price": 179.0, "change_pct": -0.5},
+            {"symbol": "IBMM", "price": 14.0, "change_pct": 0.0}, {"symbol": "TBL91D270311", "price": 1000.0, "change_pct": 0}]
+    last = {"prices": {"AAA": 120.0, "BBB": 179.0}, "label": "10:00 AM", "date": "2026-11-30"}
+    tg, plain = textpost.build(rows, now, "hourly", history, last)
+    assert tg.startswith("<b>⏱️ ESX Market Update</b>") and "<pre>" in tg and "ESX Equity Index" in tg
+    assert "Since the 10:00 AM update" in plain and "AAA  120.00 → 121.00 ▲" in plain
+    assert "TBL91D270311" not in tg.split("🏛️")[0]          # T-bills only in their summary line
+    assert "Interbank rate (IBMM): 14.00%" in plain and "<" not in plain
+
+
+def test_post_gating_through_a_morning(tmp_path, monkeypatch):
+    import argparse
+    monkeypatch.setattr(bot, "STATE_FILE", str(tmp_path / "state.json"))
+    sent = []
+    monkeypatch.setattr(bot, "send_everywhere", lambda posts, targets: sent.append(posts["full"].split("\n")[0]))
+
+    def run(session, price, chg=0.0, hhmm=(6, 0), skip=False):
+        args = argparse.Namespace(session=session, send=["telegram"], skip_if_unchanged=skip, post=False,
+                                  template=None, csv=None)
+        rows = [{"symbol": "AAA", "price": price, "change_pct": chg}, {"symbol": "IBMM", "price": 14.0, "change_pct": 0}]
+        bot._regular_update(rows, datetime(2026, 12, 14, *hhmm, tzinfo=timezone.utc), args)
+
+    run("preopen", 100, 2.0, (6, 15))
+    run("preopen", 100, 2.0, (6, 30))                 # triggered again: not reposted
+    run("opening", 100, 0.0, (6, 35), skip=True)      # only the % field reset: not news
+    run("opening", 101, 1.0, (6, 45), skip=True)      # first real move: Market Open
+    run("opening", 102, 2.0, (6, 50), skip=True)      # later move before 10 AM: an update, not a 2nd open
+    run("hourly", 102, 2.0, (8, 0), skip=True)        # unchanged: skipped
+    run("closing", 102, 2.0, (12, 45))
+    run("closing", 102, 2.0, (12, 50))                # triggered again: not reposted
+    assert sent == ["🌅 ESX Pre-Opening", "🔔 ESX Market Open", "⏱️ ESX Market Update", "🏁 ESX Market Close"]
