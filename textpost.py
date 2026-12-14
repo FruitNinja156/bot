@@ -5,7 +5,6 @@ Layout (Telegram, HTML):
     🏁 ESX Market Close
     Mon 14 Dec 2026 · 3:45 PM EAT · Final prices of the day
 
-    📈 ESX Equity Index 100.65 (▼ 1.14% today)
     🟢 1 up · ⚪ 2 flat · 🔴 5 down
 
     🔄 Since the 2:00 PM update
@@ -91,12 +90,7 @@ def build(rows, now, session, csv_path=None, last=None):
     both(f"{local:%a %d %b %Y} · {clock(now)} EAT · {sub}")
     both("")
 
-    ix = index_now(csv_path)
-    if ix:
-        level, chg, day = ix
-        when = "today" if day == local.date() else f"on {day:%a %d %b}"
-        both(f"📈 <b>ESX Equity Index {level:.2f}</b> ({_pct(chg)} {when})",
-             f"📈 ESX Equity Index {level:.2f} ({_pct(chg)} {when})")
+    # No index line: ESX does not publish an index, so the bot doesn't present one.
     u = sum(r["change_pct"] > 0.004 for r in eq)
     d = sum(r["change_pct"] < -0.004 for r in eq)
     both(f"🟢 {u} up · ⚪ {len(eq) - u - d} flat · 🔴 {d} down")
