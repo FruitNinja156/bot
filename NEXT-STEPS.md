@@ -10,7 +10,7 @@ Suggested order: 1 → 2 → 3 → 4, then merge.
 
 ---
 
-## 1. Telegram only, for now (X and LinkedIn on hold)
+## 1. Telegram only, for now (X and LinkedIn on hold) — DONE
 
 **Why first:** as written, the branch posts recaps and reports to *every platform that has
 secrets set*, and the closing post already uses `--send all`. If the LinkedIn or X secrets are

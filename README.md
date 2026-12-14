@@ -11,7 +11,7 @@ Everything runs on GitHub Actions, triggered by cron-job.org.
 | 9:00 AM | `snapshot` | 🌅 Pre-opening post (Telegram). On Mondays, last week's recap if Friday's run missed it. A **PDF report** if one is due (see below). |
 | 9:35 AM | `hourly` | 🔔 Opening post, only if prices changed |
 | 10 AM – 3 PM | `hourly` | ⏱️ Hourly posts, only if prices changed |
-| 3:45 PM | `close` | 🏁 Closing post (all platforms), then the **daily recap image**, plus the **weekly recap image** on Fridays |
+| 3:45 PM | `close` | 🏁 Closing post (Telegram; LinkedIn and X are on hold), then the **daily recap image**, plus the **weekly recap image** on Fridays |
 
 No new cron-job.org jobs are needed: recaps and reports ride on the existing `snapshot` and `close` runs.
 
@@ -24,7 +24,7 @@ the day's prices are identical to the previous close.
 numbers, equal-weighted ESX index and market breadth, equity performance table, price paths, risk
 (volatility, drawdown), correlation and week-by-week / month-by-month heat map, interbank rate and
 T-bills, new listings, the longer-term view since data started, and methodology + disclaimer.
-Each comes with a 1080×1350 summary card and caption.
+Each comes with a 1080×1350 summary card. Captions are built when posting; no caption files are saved.
 
 | Report | Covers | Goes out |
 |---|---|---|
@@ -78,8 +78,8 @@ A platform without its secrets is simply skipped.
 
 | Variable | Default | Example |
 |---|---|---|
-| `RECAP_TARGETS` | all configured platforms | `telegram linkedin` |
-| `REPORT_TARGETS` | all configured platforms | `telegram linkedin` |
+| `RECAP_TARGETS` | `telegram` (LinkedIn and X on hold) | `telegram linkedin`, or `all` |
+| `REPORT_TARGETS` | `telegram` | `telegram linkedin`, or `all` |
 | `REPORTS_AUTOPUBLISH` | `true` | `false` = build due reports without posting, so you can review the PDF first, then post it with the `report` button + publish |
 
 ## Exit codes (in the Actions log)

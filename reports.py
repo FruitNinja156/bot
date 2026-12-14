@@ -8,7 +8,7 @@ plus a 1080x1350 summary card and a caption for social media.
   python reports.py --due --publish               # what the pre-opening run does (see below)
   python reports.py --list-due --today 2027-01-04 # show what --due would do on a given day
 
-Saved to reports/<monthly|quarterly|half-year|annual>/<period>.pdf / .png / .txt
+Saved to reports/<monthly|quarterly|half-year|annual>/<period>.pdf / .png (captions are built when posting)
 
 --due: looks for the most recent month, quarter, half-year and year that have ended. One that
 ended within the last DUE_WINDOW_DAYS days, has enough data (MIN_COVERAGE of its weekdays) and
@@ -650,18 +650,16 @@ def captions(r):
 # ---- build / due / publish ---------------------------------------------------------------------------
 def paths(p, out):
     base = os.path.join(out, FOLDERS[p.kind], p.key)
-    return base + ".pdf", base + ".png", base + ".txt"
+    return base + ".pdf", base + ".png"
 
 
 def build(snaps, p, out, today):
     r = A.compute(snaps, p)
-    pdf, png, txt = paths(p, out)
+    pdf, png = paths(p, out)
     build_pdf(r, pdf, today)
     build_card(r, png)
     full, short = captions(r)
-    with open(txt, "w", encoding="utf-8") as f:
-        f.write(full + "\n")
-    print(f"Saved {pdf}\n      {png}\n      {txt}")
+    print(f"Saved {pdf}\n      {png}")
     return r, pdf, png, full, short
 
 

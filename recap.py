@@ -2,9 +2,10 @@
 """
 recap.py - build daily and weekly ESX recap images from data/prices.csv.
 
-Images + captions are saved here (and posted only with --publish):
-  reports/daily/2026-09-24.png   + .txt caption      reports/latest-daily.png  (always the newest)
-  reports/weekly/2026-W39.png    + .txt caption      reports/latest-weekly.png
+Images are saved here (and posted, with their caption, only with --publish):
+  reports/daily/2026-09-24.png       reports/latest-daily.png  (always the newest)
+  reports/weekly/2026-W39.png        reports/latest-weekly.png
+Captions are built when posting; no caption files are written.
 
   python recap.py --daily                      # today's recap (Ethiopia date)
   python recap.py --weekly                     # this week's recap (Mon-Fri)
@@ -235,12 +236,10 @@ def save_png(fig, png_path, dpi=100):
             f.write(buf.getvalue())
 
 
-def save(fig, png_path, latest_path, caption, caption_path):
+def save(fig, png_path, latest_path, caption):
     save_png(fig, png_path)
     shutil.copyfile(png_path, latest_path)
-    with open(caption_path, "w", encoding="utf-8") as f:
-        f.write(caption + "\n")
-    print(f"Saved {png_path}\n      {caption_path}\n      {latest_path}")
+    print(f"Saved {png_path}\n      {latest_path}")
     return png_path, caption
 
 
@@ -311,8 +310,7 @@ def daily(snaps, day, out):
         *([f"🚀 Top gainer: {stocks[0]} {fmt_pct(chg[stocks[0]])}",
            f"⚠️ Top loser: {stocks[-1]} {fmt_pct(chg[stocks[-1]])}"] if stocks else []), "",
         "#ESX #Ethiopia #EthiopianSecuritiesExchange #BirrN"])
-    return save(fig, f"{out}/daily/{day:%Y-%m-%d}.png", f"{out}/latest-daily.png", caption,
-                f"{out}/daily/{day:%Y-%m-%d}.txt")
+    return save(fig, f"{out}/daily/{day:%Y-%m-%d}.png", f"{out}/latest-daily.png", caption)
 
 
 # ---- weekly ---------------------------------------------------------------------------------------
@@ -364,7 +362,7 @@ def weekly(snaps, day, out):
           if order else []), "",
         "#ESX #Ethiopia #EthiopianSecuritiesExchange #BirrN"])
     name = week_key(monday)
-    return save(fig, f"{out}/weekly/{name}.png", f"{out}/latest-weekly.png", caption, f"{out}/weekly/{name}.txt")
+    return save(fig, f"{out}/weekly/{name}.png", f"{out}/latest-weekly.png", caption)
 
 
 def week_key(day):

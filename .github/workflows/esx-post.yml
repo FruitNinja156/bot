@@ -9,7 +9,7 @@ on:
   #   9:35 AM EAT   hourly    -> 🔔 OPENING post (any hourly run before 10:00 EAT)
   #   10 AM-3 PM    hourly    -> ⏱️ HOURLY UPDATE posts
   #   (opening + hourly posts are skipped if prices haven't changed since the last post)
-  #   3:45 PM EAT   close     -> 🏁 CLOSING post, always posts
+  #   3:45 PM EAT   close     -> 🏁 CLOSING post (Telegram), always posts
   #                             + daily recap image posted (not on holidays)
   #                             + weekly recap image posted on Fridays
   #   (button only) recap     -> rebuild today's recap images (posted only if "publish" is ticked)
@@ -27,8 +27,9 @@ on:
   # a retry would repeat the post on the platforms that already got it.
   #
   # Optional settings (Settings -> Secrets and variables -> Actions -> Variables tab):
-  #   RECAP_TARGETS        where daily/weekly recap images go, e.g. "telegram linkedin" (default: all)
-  #   REPORT_TARGETS       where PDF reports go (default: all configured platforms)
+  #   RECAP_TARGETS        where daily/weekly recap images go, e.g. "telegram linkedin" or "all"
+  #                        (default: telegram - LinkedIn and X are on hold for now)
+  #   REPORT_TARGETS       where PDF reports go (default: telegram)
   #   REPORTS_AUTOPUBLISH  "false" = build due reports but don't post them, so you can review the
   #                        PDF first and then post it with the "report" button (default: true)
   workflow_dispatch:
@@ -111,7 +112,8 @@ jobs:
               echo "$MODE only: no price post." ;;
             *)                                  # close (3:45 PM) or the Run workflow button
               echo "Closing post."
-              python esx_bot.py --send all --session closing --csv data/prices.csv ;;
+              # Telegram only for now. LinkedIn and X are on hold: change to "--send all" to resume.
+              python esx_bot.py --send telegram --session closing --csv data/prices.csv ;;
           esac
           code=$?
           echo "code=$code" >> "$GITHUB_OUTPUT"

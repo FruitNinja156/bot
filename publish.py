@@ -226,8 +226,9 @@ def publish(key, image, caption, targets=("all",), document=None, title=None, al
     return True
 
 
-def targets_from_env(var, default="all"):
-    """Platform list from an environment variable such as RECAP_TARGETS="telegram linkedin"."""
+def targets_from_env(var, default="telegram"):
+    """Platform list from an environment variable such as RECAP_TARGETS="telegram linkedin".
+    Default: Telegram only (LinkedIn and X are on hold; set the variable to "all" to resume)."""
     raw = (os.environ.get(var) or default).replace(",", " ").split()
     return [t.lower() for t in raw] or [default]
 
