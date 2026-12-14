@@ -75,7 +75,9 @@ python -m pytest -q tests                  # offline tests, post nothing
 
 ## Settings
 
-**Secrets** (Settings → Secrets and variables → Actions → *Secrets*): `TELEGRAM_BOT_TOKEN`,
+**Where the data lives.** This public repository holds code only. Price history, state files (`.esx_post_state.json`, `data/published.json`), recap images and reports are kept in the private repository **FruitNinja156/bot-data**, which the workflow checks out into `./store` and pushes back to. It needs the secret `DATA_REPO_TOKEN`: a fine-grained token limited to `bot-data` with *Contents: Read and write*. When the token expires the bot stops with a clear error; create a new one and update the secret. (Variable `DATA_REPO` can point to a different data repo.) Locally, set `BIRRN_DATA_DIR` to a checkout of `bot-data`, otherwise files are read and written in this folder (ignored by git).
+
+**Secrets** (Settings → Secrets and variables → Actions → *Secrets*): `DATA_REPO_TOKEN`, `TELEGRAM_BOT_TOKEN`,
 `TELEGRAM_CHAT_ID`, `LINKEDIN_ACCESS_TOKEN` (expires every 60 days), optional `LINKEDIN_AUTHOR_URN`,
 and the four X keys `X_API_KEY`, `X_API_SECRET`, `X_ACCESS_TOKEN`, `X_ACCESS_TOKEN_SECRET`.
 A platform without its secrets is simply skipped.
@@ -98,7 +100,7 @@ expired LinkedIn token (not retried, so nothing is posted twice).
 
 | File | What it does |
 |---|---|
-| `esx_bot.py` | fetches the ticker, writes `data/prices.csv`, posts text updates |
+| `esx_bot.py` | fetches the ticker, appends to `data/prices.csv` (in the data repo), posts text updates |
 | `market.py` | reads the price history; classifies equities / T-bills / rates |
 | `recap.py` | daily and weekly recap images ("ESX Daily Close", "ESX Week in Review") |
 | `design.py` | the midnight look: colours, guilloche ornaments, Inter typeface, Telegram/LinkedIn QR codes (links set at the top) |

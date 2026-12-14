@@ -27,7 +27,7 @@ still in the repo, they would start receiving images and PDFs as soon as the bra
 
 ---
 
-## 2. Keep generated data out of the public repo
+## 2. Keep generated data out of the public repo — DONE 14 Dec 2026 (private FruitNinja156/bot-data; history scrubbed)
 
 **What's generated today:** `data/prices.csv` (the price history), `.esx_post_state.json`,
 `data/published.json`, and everything in `reports/` (images, captions, PDFs). All of it is
