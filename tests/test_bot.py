@@ -269,3 +269,15 @@ def test_platform_requests(tmp_path, monkeypatch):
     tweet = next(kw for _, u, kw in calls if u.endswith("/2/tweets"))["json"]
     assert tweet == {"text": "short", "media": {"media_ids": ["777"]}}
     assert publish.is_complete("report:2026-11")
+
+
+def test_daily_and_weekly_images(history, tmp_path):
+    import recap
+    snaps = market.load_history(history)
+    png, cap = recap.daily(snaps, date(2026, 11, 30), str(tmp_path))
+    assert os.path.getsize(png) > 50_000
+    assert cap.startswith("📊 ESX Daily Close") and "T-Bills: 1 Listed" in cap
+    assert "TBL" not in cap.split("T-Bills")[0]          # T-bills are not counted as equities
+    png, cap = recap.weekly(snaps, date(2026, 11, 27), str(tmp_path))
+    assert cap.startswith("📅 ESX Week in Review") and os.path.getsize(png) > 50_000
+    assert not list(tmp_path.rglob("*.txt"))                # no caption files any more

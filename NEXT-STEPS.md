@@ -56,7 +56,7 @@ scheduler, which isn't used (cron-job.org starts the runs). Moving commits elsew
 
 ---
 
-## 3. Treasury bills: their own track
+## 3. Treasury bills: their own track — recap images DONE (equities only + T-bill line); text posts, movement alerts and report page still to do
 
 **What the data shows:** five T-bills are on the ticker (`TBL28D270107`, `TBL91D270311`,
 `TBL182D270610`, `TBL364D261224`, `TBL364D271209`). Four have sat at ETB 1,000.00 since they
@@ -88,7 +88,7 @@ them.
 
 ---
 
-## 4. Report and recap redesign
+## 4. Report and recap redesign — recap images DONE (midnight + guilloche, Inter, QR codes); PDF reports and their summary card still to do
 
 **Goal:** easier to read and more informative, on a phone (Telegram readers) as well as printed.
 **Start the implementation by loading the `dataviz` skill**, and the `pdf` skill for the PDF

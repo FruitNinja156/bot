@@ -35,7 +35,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.patches import FancyBboxPatch  # noqa: E402
 
-from market import EAT, RATES, by_day, closes, load_history, trading_closes  # noqa: E402,F401
+import design as D  # noqa: E402
+from market import EAT, RATES, by_day, closes, is_equity, kind, load_history, trading_closes  # noqa: E402,F401
 
 HANDLE = "@BirrN_Official"
 LINK = "t.me/BirrN_Official"
@@ -225,7 +226,7 @@ def save_png(fig, png_path, dpi=100):
     identical and roughly halves the file (and the repository's growth)."""
     os.makedirs(os.path.dirname(png_path) or ".", exist_ok=True)
     buf = io.BytesIO()
-    fig.savefig(buf, dpi=dpi, facecolor="white", format="png")
+    fig.savefig(buf, dpi=dpi, facecolor=fig.get_facecolor(), format="png")
     plt.close(fig)
     try:
         from PIL import Image  # installed with matplotlib
@@ -243,124 +244,248 @@ def save(fig, png_path, latest_path, caption):
     return png_path, caption
 
 
-# ---- daily ----------------------------------------------------------------------------------------
+# ---- shared data for the posted images -----------------------------------------------------------------
+def _levels(days):
+    """ESX equal-weighted equity index level on every trading day (new listings join at first trade)."""
+    import analytics
+    tc = trading_closes(days)
+    prices = {d: {s: v[0] for s, v in data.items()} for d, data in tc.items()}
+    if not prices:
+        return {}
+    _, entry = analytics._entry_days(prices)
+    syms = sorted({s for p in prices.values() for s in p if is_equity(s)})
+    return dict(analytics._ew_index(prices, list(prices), syms, entry)[0])
+
+
+def _level_on(levels, day):
+    past = [d for d in levels if d <= day]
+    return levels[past[-1]] if past else None
+
+
+def _tbill_line(now, before):
+    tb = [s for s in now if kind(s) == "tbill"]
+    new = [s for s in tb if s not in before]
+    moved = [s for s in tb if s in before and before[s][0] != now[s][0]]
+    bits = ([f"{len(new)} New"] if new else []) + \
+           ([f"{len(moved)} Price Change{'s' * (len(moved) != 1)}"] if moved else [])
+    return f"T-Bills: {len(tb)} Listed · " + (" · ".join(bits) or "No Price Changes")
+
+
+def _rate_line(now, before):
+    sym = next((s for s in RATES if s in now), None)
+    if not sym:
+        return ""
+    chg = now[sym][0] - before[sym][0] if sym in before else 0
+    return f"Interbank Rate ({sym}): {now[sym][0]:.2f}%" + (f"  ({chg:+.2f} pts)" if abs(chg) > 0.004 else "")
+
+
+def _counts(rows):
+    u = sum(D.is_up(r["chg"]) for r in rows)
+    d = sum(D.is_down(r["chg"]) for r in rows)
+    return u, len(rows) - u - d, d
+
+
+def _hero(ax, levels_now, chg, rows, y=330):
+    t = D.THEME
+    D.text(ax, 64, y + 26, "ESX Equity Index (Equal-Weighted)", 14, t["ink2"])
+    if levels_now is None:
+        D.text(ax, 60, y + 112, "–", 58, t["ink"], "bold")
+    else:
+        big = D.text(ax, 60, y + 112, f"{levels_now:.2f}", 58, t["ink"], "bold")
+        ax.figure.canvas.draw()
+        bb = big.get_window_extent().transformed(ax.transData.inverted())
+        D.text(ax, bb.x1 + 22, y + 104, D.signed(chg), 24, D.tone(chg), "bold")
+    u, f, d = _counts(rows)
+    x0, bw = 640, 376
+    D.text(ax, x0, y + 26, f"{len(rows)} Listed Equities", 14, t["ink2"])
+    cx = x0
+    for n, k in [(u, "up"), (f, "flat"), (d, "down")]:
+        if n:
+            w = bw * n / len(rows)
+            ax.add_patch(D.FancyBboxPatch((cx + 2, y + 52), w - 4, 16, boxstyle="round,pad=0,rounding_size=8",
+                                          color=t[k], lw=0))
+            cx += w
+    for i, (n, lab) in enumerate([(u, "▲ Up"), (f, "Flat"), (d, "▼ Down")]):
+        D.text(ax, x0 + i * 128, y + 104, f"{n}", 26, t["ink"], "bold")
+        D.text(ax, x0 + i * 128 + 34 + (16 if n > 9 else 0), y + 104, lab, 14, t["ink2"])
+
+
+def _strip(ax, left, right, y=1112):
+    t = D.THEME
+    ax.plot([64, D.PW - 64], [y - 34, y - 34], color=t["rule"], lw=1.2)
+    D.text(ax, 64, y, left, 15, t["ink"])
+    D.text(ax, D.PW - 64, y, right, 15, t["ink"], ha="right")
+
+
+def _caption(head, rows, idx, chg, rate, tbills, best_label, worst_label):
+    u, f, d = _counts(rows)
+    lines = [head, ""]
+    if idx is not None:
+        lines.append(f"📈 ESX Equity Index {idx:.2f} ({D.signed(chg)})")
+    lines.append(f"🟢 {u} up · ⚪ {f} flat · 🔴 {d} down")
+    if rows and D.is_up(rows[0]["chg"]):
+        lines.append(f"🚀 {best_label}: {rows[0]['sym']} +{rows[0]['chg']:.2f}%")
+    if rows and D.is_down(rows[-1]["chg"]):
+        lines.append(f"⚠️ {worst_label}: {rows[-1]['sym']} {rows[-1]['chg']:.2f}%")
+    if rate:
+        lines.append(f"🏦 {rate}")
+    lines += [f"🏛️ {tbills}", "", "#ESX #Ethiopia #EthiopianSecuritiesExchange #BirrN"]
+    return "\n".join(lines)
+
+
+# ---- daily: ESX Daily Close (price board) ---------------------------------------------------------------
 def daily(snaps, day, out):
     days = by_day(snaps)
     if day not in days:
         raise SystemExit(f"No prices saved for {day} yet - nothing to recap.")
-    day_closes = closes(days)
     today = days[day]
     close_t, close = today[-1]
-    stocks = sorted([s for s in close if is_stock(s)], key=lambda s: -close[s][1])
-    chg = {s: close[s][1] for s in stocks}
-    ups, downs = sum(v > 0 for v in chg.values()), sum(v < 0 for v in chg.values())
-    avg = sum(chg.values()) / len(chg) if chg else 0
+    tc = trading_closes(days)
+    prior = [d for d in tc if d < day]
+    before = tc[prior[-1]] if prior else {}
+    levels = _levels(days)
+    idx = _level_on(levels, day)
+    idx_prev = _level_on(levels, prior[-1]) if prior else None
+    idx_chg = pct(idx_prev, idx) if idx and idx_prev else 0.0
 
-    fig = new_canvas("ESX daily recap", f"{day:%a %d %b %Y} · as of {close_t.strftime("%I").lstrip("0")}:{close_t:%M %p} EAT")
-    tiles(fig, [("Advancers", str(ups), UP), ("Decliners", str(downs), DOWN),
-                ("Unchanged", str(len(chg) - ups - downs), INK), ("Average move", fmt_pct(avg), color(avg))])
+    rows = []
+    for s in close:
+        if is_equity(s):
+            path = [data[s][0] for _, data in today if s in data]
+            rows.append(dict(sym=s, close=close[s][0], chg=close[s][1],
+                             prev=before[s][0] if s in before else path[0], path=path,
+                             x=[t.hour + t.minute / 60 for t, data in today if s in data]))
+    rows.sort(key=lambda r: -r["chg"])
 
-    # Intraday path, only if prices actually moved between today's snapshots.
-    intraday = {}
-    for s_ in stocks:
-        ys = [data[s_][0] for _, data in today if s_ in data]
-        if len(ys) > 1 and max(ys) != min(ys):
-            intraday[s_] = [pct(ys[0], data[s_][0]) if s_ in data else None for _, data in today]
+    fig, ax = D.page()
+    D.watermark(ax)
+    D.header(fig, ax, "ESX Daily Close",
+             f"{day:%A, %d %B %Y}  ·  Closing Prices at {close_t.strftime('%I').lstrip('0')}:{close_t:%M %p} EAT",
+             load_logo())
+    _hero(ax, idx, idx_chg, rows)
+    top = 520
+    rh = min(68, 540 / max(1, len(rows)))
+    big = 21 if rh >= 60 else 17
+    t = D.THEME
+    D.text(ax, 64, top - 18, "Equity", 13, t["ink2"])
+    D.text(ax, 470, top - 18, "Close (ETB)", 13, t["ink2"], ha="right")
+    D.text(ax, 660, top - 18, "Change", 13, t["ink2"], ha="right")
+    D.text(ax, 700, top - 18, "Today (ETB)  ·  Dashed: Previous Close", 13, t["ink2"])
+    for i, r in enumerate(rows):
+        y = top + i * rh
+        if i % 2 == 0:
+            ax.add_patch(D.FancyBboxPatch((44, y + 3), D.PW - 88, rh - 6, boxstyle="round,pad=0,rounding_size=14",
+                                          color=t["row"], lw=0, zorder=0.5))
+        cy = y + rh / 2
+        D.text(ax, 64, cy, r["sym"], big, t["ink"], "bold", va="center")
+        D.text(ax, 470, cy, f"{r['close']:,.2f}", big, t["ink"], ha="right", va="center")
+        D.pill(ax, 660, cy, r["chg"], h=min(40, rh - 18), size=15.5 if rh >= 60 else 13)
+        D.spark(fig, r, 700, y + 10, 316, rh - 20)
+    rate, tb = _rate_line(close, before), _tbill_line(close, before)
+    _strip(ax, rate, tb)
+    D.footer(fig, ax)
 
-    lines = []
-    if stocks:
-        lines += [("Top gainer", f"{stocks[0]} {fmt_pct(chg[stocks[0]])}"),
-                  ("Top loser", f"{stocks[-1]} {fmt_pct(chg[stocks[-1]])}")]
-    st = streaks(day_closes, day)
-    best = max(st.items(), key=lambda kv: abs(kv[1]), default=(None, 0))
-    if abs(best[1]) >= 2:
-        lines.append(("Longest streak", f"{best[0]} {'up' if best[1] > 0 else 'down'} {abs(best[1])} days in a row"))
-    prior = [d for d in day_closes if d < day]
-    if len(prior) >= 5:
-        base = day_closes[prior[-5]]
-        five = {s_: pct(base[s_][0], close[s_][0]) for s_ in stocks if s_ in base}
-        if five:
-            b_, w_ = max(five, key=five.get), min(five, key=five.get)
-            lines += [("5-day best", f"{b_} {fmt_pct(five[b_])}"), ("5-day worst", f"{w_} {fmt_pct(five[w_])}")]
-    for sym, label in RATES.items():
-        if sym in close:
-            lines.append((f"{sym} ({label})", f"{close[sym][0]:.2f}%"))
-
-    facts_top = 0.085 + facts_height(lines)
-    facts(fig, lines)
-    bar_top = 0.73
-    if intraday:
-        line_h = 0.16
-        line_bottom = facts_top + 0.035
-        hours = [t.hour + t.minute / 60 for t, _ in today]  # real time axis, so gaps look like gaps
-        ticks = [(h, f"{h % 12 or 12} {'AM' if h < 12 else 'PM'}") for h in range(int(min(hours)), int(max(hours)) + 1)]
-        line_panel(fig, [0.1, line_bottom, 0.76, line_h], intraday, None,
-                   "Intraday path (% vs first snapshot of the day)", xpos=hours, xticks=ticks)
-        bar_bottom = line_bottom + line_h + 0.07
-    else:
-        fig.text(0.06, facts_top + 0.035, "No intraday price changes were recorded today.", fontsize=12, color=MUTED)
-        bar_bottom = facts_top + 0.085
-    bar_panel(fig, [0.14, bar_bottom, 0.8, bar_top - bar_bottom], stocks, [chg[s_] for s_ in stocks],
-              "Daily change by ticker")
-    footer(fig, f" · {len(today)} snapshot{'s' if len(today) != 1 else ''} today")
-
-    caption = "\n".join([
-        f"📊 ESX Daily Recap · {day:%a %d %b %Y}", "",
-        f"🟢 {ups} up · 🔴 {downs} down · ⚪ {len(chg) - ups - downs} flat",
-        *([f"🚀 Top gainer: {stocks[0]} {fmt_pct(chg[stocks[0]])}",
-           f"⚠️ Top loser: {stocks[-1]} {fmt_pct(chg[stocks[-1]])}"] if stocks else []), "",
-        "#ESX #Ethiopia #EthiopianSecuritiesExchange #BirrN"])
+    caption = _caption(f"📊 ESX Daily Close · {day:%a %d %b %Y}", rows, idx, idx_chg, rate, tb,
+                       "Top gainer", "Top loser")
     return save(fig, f"{out}/daily/{day:%Y-%m-%d}.png", f"{out}/latest-daily.png", caption)
 
 
-# ---- weekly ---------------------------------------------------------------------------------------
+# ---- weekly: ESX Week in Review (headline, ranked moves, biggest mover) --------------------------------
 def weekly(snaps, day, out):
     days = by_day(snaps)
     monday = day - timedelta(days=day.weekday())
-    trading = trading_closes(days)
-    week_days = [d for d in days if monday <= d <= monday + timedelta(days=4)]
-    # Leave out holidays (a day identical to the one before), but keep at least one day.
-    week_days = [d for d in week_days if d in trading] or week_days
-    if not week_days:
+    tc = trading_closes(days)
+    wk = [d for d in tc if monday <= d <= monday + timedelta(days=4)] or \
+         [d for d in days if monday <= d <= monday + timedelta(days=4)]
+    if not wk:
         raise SystemExit(f"No prices saved for the week of {monday} yet - nothing to recap.")
-    week_closes = closes({d: days[d] for d in week_days})
-    first = days[week_days[0]][0][1]  # earliest snapshot of the week (Monday 9:00 = last Friday's close)
-    last = week_closes[week_days[-1]]
-    syms = [s for s in last if is_stock(s)]
-    base = {s: next(data[s][0] for d in week_days for _, data in days[d] if s in data) for s in syms}
-    wk = {s: pct(base[s], last[s][0]) for s in syms}
-    order = sorted(syms, key=lambda s: -wk[s])
-    ups, downs = sum(v > 0.004 for v in wk.values()), sum(v < -0.004 for v in wk.values())
+    allc = closes(days)
+    prior = [d for d in tc if d < wk[0]]
+    base = prior[-1] if prior else wk[0]
+    seq = ([base] if prior else []) + wk
+    last = allc[wk[-1]]
+    levels = _levels(days)
+    idx, idx0 = _level_on(levels, wk[-1]), _level_on(levels, base)
+    idx_chg = pct(idx0, idx) if idx and idx0 else 0.0
+
+    rows = []
+    for s in last:
+        if is_equity(s):
+            ds = [d for d in seq if s in allc[d]]
+            path = [allc[d][s][0] for d in ds]
+            rows.append(dict(sym=s, close=path[-1], chg=pct(path[0], path[-1]), prev=path[0], path=path,
+                             x=[seq.index(d) for d in ds]))
+    rows.sort(key=lambda r: -r["chg"])
+    xl = (["Last Fri"] if prior else []) + [f"{d:%a}" for d in wk]
     iso = monday.isocalendar()
+    t = D.THEME
 
-    fig = new_canvas("ESX weekly recap", f"Week {iso.week} · {monday:%d %b} – {week_days[-1]:%d %b %Y}")
-    tiles(fig, [("Up for the week", str(ups), UP), ("Down", str(downs), DOWN),
-                ("Unchanged", str(len(syms) - ups - downs), INK), ("Trading days", str(len(week_days)), INK)])
-    lines = []
-    if order:
-        lines += [("Best of the week", f"{order[0]} {fmt_pct(wk[order[0]])}"),
-                  ("Worst of the week", f"{order[-1]} {fmt_pct(wk[order[-1]])}")]
-    for sym, label in RATES.items():
-        if sym in last and sym in first:
-            lines.append((f"{sym} ({label})", f"{first[sym][0]:.2f}% → {last[sym][0]:.2f}%"))
-    facts_top = 0.085 + facts_height(lines)
-    facts(fig, lines)
-    line_h, line_bottom = 0.18, facts_top + 0.035
-    idx = {s_: [100.0] + [100 * week_closes[d][s_][0] / base[s_] if s_ in week_closes[d] else None
-                          for d in week_days] for s_ in order}  # "Start" = last close before the week
-    line_panel(fig, [0.1, line_bottom, 0.76, line_h], idx, ["Start"] + [f"{d:%a}" for d in week_days],
-               "Daily closes, indexed (start of week = 100)", lambda v, _: f"{v:.1f}")
-    bar_bottom = line_bottom + line_h + 0.07
-    bar_panel(fig, [0.14, bar_bottom, 0.8, 0.73 - bar_bottom], order, [wk[s_] for s_ in order],
-              "Change for the week by ticker")
-    footer(fig)
+    fig, ax = D.page()
+    D.watermark(ax)
+    D.header(fig, ax, "ESX Week in Review",
+             f"Week {iso.week}  ·  {wk[0].day}–{wk[-1].day} {wk[-1]:%B %Y}  ·  {len(wk)} Trading Days", load_logo())
+    if rows:
+        mv = max(rows, key=lambda r: abs(r["chg"]))
+        if abs(mv["chg"]) >= 0.005:
+            l1 = f"{mv['sym']} {'rose' if mv['chg'] > 0 else 'fell'} {abs(mv['chg']):.2f}% to ETB {mv['close']:,.2f},"
+            l2 = "the week's biggest move"
+        else:
+            l1, l2 = "A quiet week:", "no listed equity changed price"
+        D.text(ax, 64, 372, l1, 25, t["ink"], "bold")
+        D.text(ax, 64, 414, l2, 25, t["ink"], "bold")
+    u, f, d = _counts(rows)
+    D.text(ax, 64, 462, (f"Index {idx:.2f} ({D.signed(idx_chg)})   ·   " if idx else "") +
+           f"{u} Up   ·   {f} Flat   ·   {d} Down", 15.5, t["ink2"])
 
-    caption = "\n".join([
-        f"📅 ESX Weekly Recap · Week {iso.week} ({monday:%d %b} – {week_days[-1]:%d %b %Y})", "",
-        f"🟢 {ups} up · 🔴 {downs} down · ⚪ {len(syms) - ups - downs} flat for the week",
-        *([f"🏆 Best: {order[0]} {fmt_pct(wk[order[0]])}", f"📉 Worst: {order[-1]} {fmt_pct(wk[order[-1]])}"]
-          if order else []), "",
-        "#ESX #Ethiopia #EthiopianSecuritiesExchange #BirrN"])
+    top = 500
+    rh = min(44, 360 / max(1, len(rows)))
+    lim = max([abs(r["chg"]) for r in rows] + [0.01])
+    zx, half = 540, 230
+    D.text(ax, 64, top + 4, "Change for the Week", 13, t["ink2"])
+    D.text(ax, D.PW - 64, top + 4, "Close (ETB)", 13, t["ink2"], ha="right")
+    ax.plot([zx, zx], [top + 18, top + 18 + rh * len(rows)], color=t["rule"], lw=1.4)
+    for i, r in enumerate(rows):
+        cy = top + 18 + i * rh + rh / 2
+        v = r["chg"]
+        L = half * abs(v) / lim
+        D.text(ax, 64, cy, r["sym"], 18, t["ink"], "bold", va="center")
+        if L > 1:
+            ax.add_patch(D.FancyBboxPatch((zx if v > 0 else zx - L, cy - 8), L, 16,
+                                          boxstyle="round,pad=0,rounding_size=4", color=D.tone(v), lw=0))
+        D.text(ax, zx + (L + 12 if v >= 0 else -L - 12), cy, D.signed(v), 14.5, t["ink"],
+               ha="left" if v >= 0 else "right", va="center")
+        D.text(ax, D.PW - 64, cy, f"{r['close']:,.2f}", 16, t["ink2"], ha="right", va="center")
+
+    if rows and len(seq) > 1:
+        y0 = top + 18 + rh * len(rows) + 46
+        D.text(ax, 64, y0, f"{mv['sym']} This Week (ETB)", 17, t["ink"], "bold")
+        a = D.px_axes(fig, 120, y0 + 18, 780, 1040 - (y0 + 18))
+        c = D.tone(mv["chg"])
+        a.plot(mv["x"], mv["path"], color=c, lw=2.6, zorder=3)
+        a.fill_between(mv["x"], mv["path"], min(mv["path"]), color=c, alpha=0.12, lw=0)
+        a.axhline(mv["prev"], color=t["ref"], lw=1.1, ls=(0, (4, 3)))
+        a.scatter([mv["x"][-1]], [mv["path"][-1]], s=70, color=c, edgecolor=t["bg"], linewidth=2.5, zorder=4)
+        a.annotate(f"{mv['close']:,.2f}", (mv["x"][-1], mv["path"][-1]), xytext=(12, 0), textcoords="offset points",
+                   fontsize=15, color=t["ink"], weight="bold", va="center")
+        a.annotate(f"Last Friday's Close {mv['prev']:,.2f}", (mv["x"][-1], mv["prev"]), xytext=(0, 8),
+                   textcoords="offset points", fontsize=12.5, color=t["ink2"], ha="right")
+        for sp in a.spines.values():
+            sp.set_visible(False)
+        a.grid(axis="y", color=t["rule"], lw=1)
+        a.tick_params(length=0, labelsize=12.5, colors=t["ink2"])
+        a.set_xticks(range(len(xl)))
+        a.set_xticklabels(xl)
+        a.set_xlim(-0.2, len(xl) - 0.8)
+        a.yaxis.set_major_locator(matplotlib.ticker.MaxNLocator(3))
+        a.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:,.0f}"))
+
+    before = allc[base] if prior else {}
+    rate, tb = _rate_line(last, before), _tbill_line(last, before)
+    _strip(ax, rate, tb)
+    D.footer(fig, ax)
+
+    caption = _caption(f"📅 ESX Week in Review · Week {iso.week} ({wk[0]:%d %b} – {wk[-1]:%d %b %Y})",
+                       rows, idx, idx_chg, rate, tb, "Best of the week", "Worst of the week")
     name = week_key(monday)
     return save(fig, f"{out}/weekly/{name}.png", f"{out}/latest-weekly.png", caption)
 

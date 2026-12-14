@@ -15,6 +15,8 @@ Everything runs on GitHub Actions, triggered by cron-job.org.
 
 No new cron-job.org jobs are needed: recaps and reports ride on the existing `snapshot` and `close` runs.
 
+**Look** – 1080×1350 images in BirrN midnight navy with guilloche ornaments, set in Inter, with QR codes to the Telegram channel and LinkedIn page; suitable for re-posting on LinkedIn. Equities only: the interbank rate and T-bills get one summary line.
+
 **Daily recap** – posted after the closing post. Skipped (but still saved) on a holiday, i.e. when
 the day's prices are identical to the previous close.
 
@@ -94,7 +96,9 @@ expired LinkedIn token (not retried, so nothing is posted twice).
 |---|---|
 | `esx_bot.py` | fetches the ticker, writes `data/prices.csv`, posts text updates |
 | `market.py` | reads the price history; classifies equities / T-bills / rates |
-| `recap.py` | daily and weekly recap images |
+| `recap.py` | daily and weekly recap images ("ESX Daily Close", "ESX Week in Review") |
+| `design.py` | the midnight look: colours, guilloche ornaments, Inter typeface, Telegram/LinkedIn QR codes (links set at the top) |
+| `assets/fonts/` | Inter typeface (SIL Open Font Licence, see `OFL-LICENSE.txt`) |
 | `analytics.py` | period statistics (index, returns, volatility, drawdown, breadth, correlation) |
 | `reports.py` | PDF reports, summary cards, "what's due" logic |
 | `publish.py` | image/PDF posting to Telegram, LinkedIn, X, with double-post protection |
