@@ -60,8 +60,9 @@ echo "== 4. scrub the data folders from every commit"
 args=(); for p in "${DATA_PATHS[@]}"; do args+=(--path "$p"); done
 git filter-repo --force --invert-paths "${args[@]}" --refs main >/dev/null
 echo "   commits on main: $(git rev-list --count main)   (was $(git --git-dir=../backup.git rev-list --count "$MAIN_SHA"))"
-echo "   data paths left in history: $(git log --all --name-only --format= -- "${DATA_PATHS[@]}" | sort -u | wc -l)"
-du -sh .git | sed 's/^/   repo size: /'
+left=$(git log main --name-only --format= -- "${DATA_PATHS[@]}" | sort -u | wc -l)
+echo "   data paths left in main's history: $left"
+[ "$left" -eq 0 ] || { echo "Scrub incomplete - aborting."; exit 1; }
 
 if [ "$PUSH" != "--push" ]; then
   echo "== rehearsal finished: nothing was pushed. Re-run with --push to go live."
