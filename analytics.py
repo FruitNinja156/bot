@@ -9,10 +9,10 @@ Definitions (also printed in the report's methodology page):
   trading day      a day with data whose close differs from the previous day's close
   period return    last close in the period vs the last close BEFORE the period
                    (or the first close in the period, for data that starts inside it)
-  ESX EW index     equal-weighted equity index: each day, the average close-to-close return of
+  average move     BirrN's own equal-weighted measure (ESX publishes no index): each day, the average close-to-close return of
                    all listed equities, chained from 100. (No share counts are published on the
                    ticker, so a market-cap weighting isn't possible.)
-  new listings     enter the index and all statistics from their FIRST TRADED price (the first
+  new listings     enter the average and all statistics from their FIRST TRADED price (the first
                    close that differs from the listing reference price). The move from the
                    reference price to the first trade is reported separately as the "debut".
   volatility       standard deviation of daily returns x sqrt(250), in %
@@ -409,10 +409,11 @@ def narrative(r):
     if not eq:
         return [f"No listed equity prices were recorded in {p.label}."]
     move = "rose" if ix["ret"] > 0.005 else "fell" if ix["ret"] < -0.005 else "was unchanged"
-    s = f"The ESX equal-weighted equity index {move}"
-    if move != "was unchanged":
-        s += f" {abs(ix['ret']):.2f}%"
-    s += f" in {p.label}, over {len(r.days)} trading day{'s' * (len(r.days) != 1)}"
+    if move == "was unchanged":
+        s = f"The average listed equity was unchanged in {p.label}"
+    else:
+        s = f"Listed equities {move} {abs(ix['ret']):.2f}% on average in {p.label}"
+    s += f", over {len(r.days)} trading day{'s' * (len(r.days) != 1)}"
     if r.prev_index_ret is not None:
         s += f", after {fp(r.prev_index_ret)} in the previous {p.noun}"
     out.append(s + ".")
@@ -430,8 +431,8 @@ def narrative(r):
     out.append(f"Advancers outnumbered decliners on {adv_days} trading day{'s' * (adv_days != 1)} and "
                f"decliners outnumbered advancers on {dec_days}.")
     if ix["best"] and ix["worst"] and (ix["best"][1] > 0 or ix["worst"][1] < 0):
-        out.append(f"The index's largest daily gain was {fp(ix['best'][1])} on {_d(ix['best'][0])}; "
-                   f"its largest daily fall was {fp(ix['worst'][1])} on {_d(ix['worst'][0])}.")
+        out.append(f"The largest average daily gain was {fp(ix['best'][1])} on {_d(ix['best'][0])}; "
+                   f"the largest average daily fall was {fp(ix['worst'][1])} on {_d(ix['worst'][0])}.")
     vols = [st for st in eq if st.vol]
     if len(vols) >= 2:
         hi, lo = max(vols, key=lambda st: st.vol), min(vols, key=lambda st: st.vol)

@@ -247,7 +247,8 @@ def save(fig, png_path, latest_path, caption):
 
 # ---- shared data for the posted images -----------------------------------------------------------------
 def _levels(days):
-    """ESX equal-weighted equity index level on every trading day (new listings join at first trade)."""
+    """Equal-weighted average-move level of the listed equities on every trading day (BirrN's own
+    calculation; new listings join at their first trade). Only its changes are shown."""
     import analytics
     tc = trading_closes(days)
     prices = {d: {s: v[0] for s, v in data.items()} for d, data in tc.items()}
@@ -286,16 +287,18 @@ def _counts(rows):
     return u, len(rows) - u - d, d
 
 
-def _hero(ax, levels_now, chg, rows, y=330):
+def _hero(ax, levels_now, chg, rows, y=330, when="today"):
+    """Average move of the listed equities (equal-weighted, BirrN's own calculation - ESX
+    publishes no index), next to the up/flat/down breadth."""
     t = D.THEME
-    D.text(ax, 64, y + 26, "ESX Equity Index (Equal-Weighted)", 14, t["ink2"])
+    D.text(ax, 64, y + 26, "Average Move of Listed Equities", 14, t["ink2"])
     if levels_now is None:
-        D.text(ax, 60, y + 112, "–", 58, t["ink"], "bold")
+        D.text(ax, 60, y + 112, "–", 54, t["ink"], "bold")
     else:
-        big = D.text(ax, 60, y + 112, f"{levels_now:.2f}", 58, t["ink"], "bold")
+        big = D.text(ax, 60, y + 112, D.signed(chg), 54, D.tone(chg), "bold")
         ax.figure.canvas.draw()
         bb = big.get_window_extent().transformed(ax.transData.inverted())
-        D.text(ax, bb.x1 + 22, y + 104, D.signed(chg), 24, D.tone(chg), "bold")
+        D.text(ax, bb.x1 + 18, y + 106, when, 20, t["ink2"])
     u, f, d = _counts(rows)
     x0, bw = 640, 376
     D.text(ax, x0, y + 26, f"{len(rows)} Listed Equities", 14, t["ink2"])
@@ -322,7 +325,7 @@ def _caption(head, rows, idx, chg, rate, tbills, best_label, worst_label):
     u, f, d = _counts(rows)
     lines = [head, ""]
     if idx is not None:
-        lines.append(f"📈 ESX Equity Index {idx:.2f} ({D.signed(chg)})")
+        lines.append(f"📈 Average move of listed equities: {D.signed(chg)}")
     lines.append(f"🟢 {u} up · ⚪ {f} flat · 🔴 {d} down")
     if rows and D.is_up(rows[0]["chg"]):
         lines.append(f"🚀 {best_label}: {rows[0]['sym']} +{rows[0]['chg']:.2f}%")
@@ -435,7 +438,7 @@ def weekly(snaps, day, out):
         D.text(ax, 64, 372, l1, 25, t["ink"], "bold")
         D.text(ax, 64, 414, l2, 25, t["ink"], "bold")
     u, f, d = _counts(rows)
-    D.text(ax, 64, 462, (f"Index {idx:.2f} ({D.signed(idx_chg)})   ·   " if idx else "") +
+    D.text(ax, 64, 462, (f"Average move {D.signed(idx_chg)}   ·   " if idx else "") +
            f"{u} Up   ·   {f} Flat   ·   {d} Down", 15.5, t["ink2"])
 
     top = 500

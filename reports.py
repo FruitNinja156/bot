@@ -87,7 +87,8 @@ class Facts:
     # page takeaways: plain, factual sentences
     def t_index(self):
         verb = "rose" if self.ret > 0.005 else "fell" if self.ret < -0.005 else "was unchanged"
-        s = f"The index {verb}" + (f" {abs(self.ret):.2f}%" if verb != "was unchanged" else "") + f" in {self.when}"
+        s = (f"Listed equities {verb} {abs(self.ret):.2f}% on average in {self.when}" if verb != "was unchanged"
+             else f"The average listed equity was unchanged in {self.when}")
         if self.dec_days > self.adv_days:
             s += f", though decliners led on {self.dec_days} of {self.n} days"
         elif self.adv_days > self.dec_days:
@@ -134,8 +135,8 @@ class Facts:
         inc = self.r.inception
         v = inc["ret"]
         verb = "risen" if v > 0.005 else "fallen" if v < -0.005 else "held"
-        return f"Since {inc['start'].day} {inc['start']:%B %Y}, the index has {verb}" + \
-            (f" {abs(v):.2f}%" if verb != "held" else " level")
+        return (f"Since {inc['start'].day} {inc['start']:%B %Y}, listed equities have {verb} {abs(v):.2f}% on average"
+                if verb != "held" else f"Since {inc['start'].day} {inc['start']:%B %Y}, the average move is flat")
 
 
 # ---- shared chart pieces ---------------------------------------------------------------------------
@@ -161,20 +162,21 @@ def _dates(a, f):
 def chart_index(pg, f, x, y, w, h):
     st, fs = pg.st, pg.fs
     a = pg.axes(x, y, w, h)
-    xs, ys = zip(*f.levels)
-    c = tone(st, f.l1 - f.l0)
+    xs = [d for d, _ in f.levels]
+    ys = [(v / f.l0 - 1) * 100 for _, v in f.levels]  # cumulative average move, % since the start
+    c = tone(st, ys[-1])
     a.plot(xs, ys, color=c, lw=2.6 * fs, zorder=3)
-    a.fill_between(xs, ys, min(ys) - 0.15, color=c, alpha=0.12, lw=0)
-    a.axhline(f.l0, color=st["ref"], lw=1.1 * fs, ls=(0, (4, 3)))
+    a.fill_between(xs, ys, 0, color=c, alpha=0.12, lw=0)
+    a.axhline(0, color=st["ref"], lw=1.1 * fs, ls=(0, (4, 3)))
     a.scatter([xs[-1]], [ys[-1]], s=70 * fs * fs, color=c, edgecolor=st["bg"], linewidth=2.5 * fs, zorder=4)
-    a.annotate(f"{f.l1:.2f}", (xs[-1], ys[-1]), xytext=(10, 0), textcoords="offset points", va="center",
+    a.annotate(sig(ys[-1]), (xs[-1], ys[-1]), xytext=(10, 0), textcoords="offset points", va="center",
                fontsize=15 * fs, weight="bold", color=st["ink"])
-    a.annotate(f"{f.base.day} {f.base:%b} close {f.l0:.2f}", (xs[-1], f.l0), xytext=(-4, -16 * fs),
+    a.annotate(f"{f.base.day} {f.base:%b} close", (xs[-1], 0), xytext=(-4, -16 * fs),
                textcoords="offset points", fontsize=11.5 * fs, color=st["ink2"], ha="right")
     _style(a, pg)
     _dates(a, f)
     a.yaxis.set_major_locator(matplotlib.ticker.MaxNLocator(4))
-    a.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:.1f}"))
+    a.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:+.1f}%" if abs(v) > 1e-9 else "0%"))
     return a
 
 
@@ -283,7 +285,7 @@ def _title(pg, section, takeaway, y=170):
     return pg.wrap(80, y + 60, takeaway, 32, pg.W - 160, pg.st["ink"], "bold", leading=1.3)
 
 
-SECTIONS = ["Summary", "Market Index & Breadth", "Equity Performance", "Price Paths", "Risk",
+SECTIONS = ["Summary", "Average Move & Breadth", "Equity Performance", "Price Paths", "Risk",
             "Activity & Returns", "Rates & Government Securities", "Longer-Term View", "Methodology"]
 
 
@@ -301,8 +303,8 @@ def print_cover(f, logo, published):
     tw = (W - 160 - 3 * 24) / 4
     e = f.eq
     for i, (lab, val, col, sub) in enumerate([
-            ("ESX Equity Index", f"{f.l1:.2f}", None, None),
-            ("Change", sig(f.ret), tone(st, f.ret), None),
+            ("Average Move", sig(f.ret), tone(st, f.ret), None),
+            ("Equities Up / Down", f"{f.up} / {f.down}", None, None),
             ("Best", e[0].sym if e else "–", None, sig(e[0].ret) if e else None),
             ("Worst", e[-1].sym if e else "–", None, sig(e[-1].ret) if e else None)]):
         pg.tile(80 + i * (tw + 24), 940, tw, 140, lab, val, col, sub)
@@ -340,11 +342,10 @@ def print_summary(f):
     pg.t(80, y, "Key Figures", 18, st["accent"], "bold")
     ix = r.index_stats
     kf = [("Trading days with data", f"{f.n}"),
-          (f"ESX Equity Index, {r.days[-1].day} {r.days[-1]:%b}", f"{f.l1:.2f}"),
-          (f"Change in the {f.p.noun}", sig(f.ret)),
+          (f"Average move in the {f.p.noun}", sig(f.ret)),
           (f"Previous {f.p.noun}", sig(r.prev_index_ret) if r.prev_index_ret is not None else "n/a"),
           (f"Since {r.inception['start'].day} {r.inception['start']:%b %Y}", sig(r.inception["ret"])),
-          ("Index up days / down days", f"{ix['up']} / {ix['down']}"),
+          ("Days the average rose / fell", f"{ix['up']} / {ix['down']}"),
           ("Equities up / flat / down", f"{f.up} / {f.flat} / {f.down}"),
           ("Interbank rate at end", f"{r.rate['end']:.2f}%" if r.rate else "n/a"),
           ("Treasury bills on the ticker", f"{len(r.tbills)}")]
@@ -363,18 +364,19 @@ def print_index(f):
     pg = D.Page(*A4[:2], D.LIGHT, dpi=A4[2])
     st, r = pg.st, f.r
     _running(pg, f, 3)
-    y = _title(pg, "Market Index & Breadth", f.t_index())
+    y = _title(pg, "Average Move & Breadth", f.t_index())
     tw = (pg.W - 160 - 2 * 24) / 3
     b, w = r.index_stats["best"], r.index_stats["worst"]
-    pg.tile(80, y + 10, tw, 140, f"ESX Equity Index, {r.days[-1].day} {r.days[-1]:%b}", f"{f.l1:.2f}", None,
-            f"from {f.l0:.2f} on {f.base.day} {f.base:%b}")
+    pg.tile(80, y + 10, tw, 140, f"Average Move, {f.when}", sig(f.ret), tone(st, f.ret),
+            f"since the {f.base.day} {f.base:%b} close")
     if b:
         pg.tile(80 + tw + 24, y + 10, tw, 140, "Best Day", sig(b[1]), tone(st, b[1]), f"{b[0]:%A %d %B}")
     if w:
         pg.tile(80 + 2 * (tw + 24), y + 10, tw, 140, "Worst Day", sig(w[1]), tone(st, w[1]), f"{w[0]:%A %d %B}")
     y += 220
-    pg.t(80, y, "ESX Equity Index (Points)", 17, st["ink"], "bold")
-    pg.t(80, y + 28, f"Equal-weighted, all listed equities  ·  Dashed: {f.base.day} {f.base:%b} close", 12.5, st["ink2"])
+    pg.t(80, y, "Cumulative Average Move of Listed Equities (%)", 17, st["ink"], "bold")
+    pg.t(80, y + 28, "Equal-weighted, BirrN calculation (ESX publishes no index)  ·  Dashed: start of period", 12.5,
+         st["ink2"])
     chart_index(pg, f, 110, y + 60, pg.W - 260, 440)
     y += 590
     pg.t(80, y, "Advancing vs Declining Equities, Each Day", 17, st["ink"], "bold")
@@ -492,7 +494,7 @@ def print_activity(f):
         labels, table, idx = sub
         unit = "Week" if f.p.kind == "month" else "Month"
         pg.t(80, top2, f"Returns by {unit}", 17, st["ink"], "bold")
-        names = ["ESX Index"] + list(table)
+        names = ["Average"] + list(table)
         data = [idx] + [table[s] for s in table]
         n = len(labels)
         x0, cw = 300, (pg.W - 80 - 300) / n
@@ -571,10 +573,11 @@ def print_long(f):
     _running(pg, f, 9)
     y = _title(pg, "Longer-Term View", f.t_long())
     inc = r.inception
-    pg.t(80, y + 30, f"ESX Equity Index since {inc['start'].day} {inc['start']:%B %Y} (Points)", 17, st["ink"], "bold")
-    pg.t(80, y + 58, f"Shaded: {f.p.label}  ·  Dashed: starting level 100", 13, st["ink2"])
-    chart_line(pg, inc["index"], 110, y + 90, pg.W - 220, 420, lambda v, _: f"{v:.1f}",
-               shade=(r.days[0], r.days[-1]), ref=100)
+    pg.t(80, y + 30, f"Cumulative Average Move since {inc['start'].day} {inc['start']:%B %Y} (%)", 17, st["ink"],
+         "bold")
+    pg.t(80, y + 58, f"Shaded: {f.p.label}  ·  Equal-weighted, BirrN calculation", 13, st["ink2"])
+    chart_line(pg, [(d, v - 100) for d, v in inc["index"]], 110, y + 90, pg.W - 220, 420,
+               lambda v, _: f"{v:+.1f}%" if abs(v) > 1e-9 else "0%", shade=(r.days[0], r.days[-1]), ref=0)
     top = y + 600
     cols = [("Equity", 80, "left"), ("Counted From", 470, "right"), ("First Price (ETB)", 720, "right"),
             (f"{r.days[-1].day} {r.days[-1]:%b} (ETB)", 950, "right"), ("Change", 1160, "right")]
@@ -604,10 +607,10 @@ def print_method(f):
                    "hour during trading (9:00 AM – 3:45 PM EAT) and stored with a timestamp."),
         ("Close", "The last recorded price of a day. Days whose close is identical to the previous day (holidays, "
                   "or days the ticker was not updated) are not counted as trading days."),
-        ("ESX Equity Index", "Equal-weighted: the average daily close-to-close change of all listed equities, "
-                             "chained from 100 on the first day of data. Shares outstanding and volume are not "
-                             "published on the ticker, so market-cap weighting is not possible. Treasury bills "
-                             "and the interbank rate are excluded."),
+        ("Average move", "BirrN's own calculation, not an ESX index (ESX does not publish one): the average daily "
+                         "close-to-close change of all listed equities, each weighted equally and compounded over "
+                         "the period. Shares outstanding and volume are not on the ticker, so market-cap weighting "
+                         "is not possible. Treasury bills and the interbank rate are excluded."),
         ("Period change", "Last close in the period against the last close before it. New listings count from "
                           "their first traded price; the move from the listing reference price is reported as "
                           "the debut."),
@@ -678,9 +681,9 @@ def slide_cover(f, logo):
     pg.logo(540, 150, 58, logo)
     pg.t(540, 330, f"ESX {f.p.title} Report", 34, st["band_ink2"], ha="center")
     pg.t(540, 420, f.p.label, 56, st["ink"], "bold", ha="center")
-    pg.t(540, 560, "ESX Equity Index", 18, st["ink2"], ha="center")
-    pg.t(540, 680, f"{f.l1:.2f}", 96, st["ink"], "bold", ha="center")
-    pg.t(540, 760, f"{sig(f.ret)} in the {f.p.noun}", 30, tone(st, f.ret), "bold", ha="center")
+    pg.t(540, 560, "Average Move of Listed Equities", 18, st["ink2"], ha="center")
+    pg.t(540, 680, sig(f.ret), 96, tone(st, f.ret), "bold", ha="center")
+    pg.t(540, 760, f"in the {f.p.noun}", 30, st["ink2"], ha="center")
     pg.t(540, 860, f"▲ {f.up} Up   ·   {f.flat} Flat   ·   ▼ {f.down} Down", 22, st["ink"], ha="center")
     pg.t(540, 920, "Swipe for the full review  →", 17, st["ink2"], ha="center")
     pg.t(64, 1220, "BirrN", 24, st["ink"], "bold")
@@ -694,7 +697,7 @@ def slide_glance(f):
     st, r = pg.st, f.r
     tw, th = (952 - 24) / 2, 170
     e = f.eq
-    tiles = [("ESX Equity Index", f"{f.l1:.2f}", None, sig(f.ret)),
+    tiles = [("Average Move", sig(f.ret), tone(st, f.ret), "equal-weighted"),
              ("Equities Up / Flat / Down", f"{f.up} / {f.flat} / {f.down}", None, None),
              ("Best Performer", e[0].sym if e else "–", None, sig(e[0].ret) if e else None),
              ("Interbank Rate", f"{r.rate['end']:.2f}%" if r.rate else "n/a", None,
@@ -709,7 +712,7 @@ def slide_glance(f):
 
 
 def slide_index(f):
-    pg, y = _slide(f, 3, "Market Index", f.t_index())
+    pg, y = _slide(f, 3, "Average Move", f.t_index())
     st, r = pg.st, f.r
     chart_index(pg, f, 110, y + 30, 820, 850 - (y + 30))
     b, w = r.index_stats["best"], r.index_stats["worst"]
@@ -794,7 +797,7 @@ def slide_end(f, logo):
     D.rosette(ax, 540, 520, 420, st["g_band"], rings=40, m=22, alpha=0.18)
     pg.logo(540, 300, 70, logo)
     pg.t(540, 500, "Read the Full Report", 44, st["ink"], "bold", ha="center")
-    pg.t(540, 560, "10 pages: index, every equity, risk, rates and T-bills", 18, st["ink2"], ha="center")
+    pg.t(540, 560, "10 pages: every equity, breadth, risk, rates and T-bills", 18, st["ink2"], ha="center")
     pg.t(540, 600, "PDF on our Telegram channel", 18, st["ink2"], ha="center")
     pg.qr(D.TELEGRAM_URL, 540 - 180 - 20, 680, 180, "Telegram")
     pg.qr(D.LINKEDIN_URL, 540 + 20, 680, 180, "LinkedIn")
@@ -824,7 +827,7 @@ def captions(r):
     f = Facts(r)
     e = f.eq
     head = [f"📘 ESX {f.p.title} Report · {f.p.label}", "",
-            f"📈 ESX Equity Index {f.l1:.2f} ({sig(f.ret)})",
+            f"📈 Average move of listed equities: {sig(f.ret)}",
             f"🟢 {f.up} up · ⚪ {f.flat} flat · 🔴 {f.down} down"]
     if e and e[0].ret > 0.005:
         head.append(f"🏆 Best: {e[0].sym} +{e[0].ret:.2f}%")
