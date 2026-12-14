@@ -4,3 +4,8 @@ __pycache__/
 debug/
 *.tmp
 .venv/
+# Generated data lives in the private data repo, never in this public code repo.
+data/
+reports/
+.esx_post_state.json
+store/

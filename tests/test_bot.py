@@ -305,3 +305,13 @@ def test_daily_and_weekly_images(history, tmp_path):
     png, cap = recap.weekly(snaps, date(2026, 11, 27), str(tmp_path))
     assert cap.startswith("📅 ESX Week in Review") and os.path.getsize(png) > 50_000
     assert not list(tmp_path.rglob("*.txt"))                # no caption files any more
+
+
+def test_data_dir_is_configurable(tmp_path):
+    import subprocess
+    code = ("import market, esx_bot, publish, sys;"
+            "print(market.PRICES_CSV); print(esx_bot.STATE_FILE); print(publish.STATE_FILE)")
+    env = dict(os.environ, BIRRN_DATA_DIR=str(tmp_path))
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env,
+                         cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))).stdout.split()
+    assert all(p.startswith(str(tmp_path)) for p in out) and len(out) == 3

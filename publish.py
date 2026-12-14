@@ -29,7 +29,7 @@ import requests
 import esx_bot as bot
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-STATE_FILE = os.path.join(ROOT, "data", "published.json")
+STATE_FILE = os.path.join(os.environ.get("BIRRN_DATA_DIR") or ROOT, "data", "published.json")
 KEEP_DAYS = 400  # older entries are pruned from the state file
 TELEGRAM_CAPTION_MAX = 1024
 

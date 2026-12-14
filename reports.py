@@ -39,7 +39,7 @@ from matplotlib.patches import FancyBboxPatch, Rectangle  # noqa: E402
 import analytics as A  # noqa: E402
 import design as D  # noqa: E402
 import recap as R  # noqa: E402
-from market import EAT, load_history  # noqa: E402
+from market import EAT, PRICES_CSV, REPORTS_DIR, load_history  # noqa: E402
 
 DUE_WINDOW_DAYS = 10
 MIN_COVERAGE = 0.6
@@ -912,8 +912,8 @@ def main():
     ap.add_argument("--publish", action="store_true", help="post the report (see REPORT_TARGETS)")
     ap.add_argument("--force", action="store_true", help="with --period --publish: post again even if done")
     ap.add_argument("--today", help="YYYY-MM-DD, pretend today is this day (testing)")
-    ap.add_argument("--csv", default="data/prices.csv")
-    ap.add_argument("--out", default="reports")
+    ap.add_argument("--csv", default=PRICES_CSV)
+    ap.add_argument("--out", default=REPORTS_DIR)
     a = ap.parse_args()
     today = date.fromisoformat(a.today) if a.today else datetime.now(timezone.utc).astimezone(EAT).date()
     snaps = load_history(a.csv)

@@ -323,7 +323,9 @@ TEMPLATES = [
 POST_TZ = ZoneInfo("Africa/Addis_Ababa")
 POST_TZ_LABEL = "EAT"
 
-STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".esx_post_state.json")
+# Kept with the other generated data (the private data repo on GitHub; see market.DATA_DIR).
+STATE_FILE = os.path.join(os.environ.get("BIRRN_DATA_DIR") or os.path.dirname(os.path.abspath(__file__)),
+                          ".esx_post_state.json")
 
 
 def _status(pct):

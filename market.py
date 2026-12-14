@@ -5,12 +5,25 @@ Used by recap.py (daily/weekly images), analytics.py and reports.py (monthly ...
 Nothing here talks to the network or posts anything.
 """
 import csv
+import os
 import re
 from collections import defaultdict
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 EAT = ZoneInfo("Africa/Addis_Ababa")
+
+# Where generated data lives: price history, state files, images and reports. On GitHub this is a
+# checkout of the PRIVATE data repository (set by the workflow); locally it defaults to this folder.
+DATA_DIR = os.environ.get("BIRRN_DATA_DIR") or os.path.dirname(os.path.abspath(__file__))
+
+
+def data_path(*parts):
+    return os.path.join(DATA_DIR, *parts)
+
+
+PRICES_CSV = data_path("data", "prices.csv")
+REPORTS_DIR = data_path("reports")
 
 # Interest rates shown on the ESX ticker (not share prices).
 RATES = {"IBMM": "interbank rate"}

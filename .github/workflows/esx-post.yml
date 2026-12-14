@@ -50,8 +50,13 @@ on:
         description: "Leave as 1. Used by the bot itself to retry on a fresh server if esx.et is unreachable."
         default: "1"
 
+# Generated data (price history, state files, images, report PDFs) is NOT kept in this public
+# repository. It lives in a PRIVATE data repository (default: <this repo>-data, e.g.
+# FruitNinja156/bot-data; override with the DATA_REPO variable), checked out into ./store and
+# pushed back with the DATA_REPO_TOKEN secret: a fine-grained token limited to that one repository,
+# permission "Contents: Read and write". This repository itself is only read.
 permissions:
-  contents: write # lets the job save the template rotation, price history and reports back to the repo
+  contents: read  # this public code repo is never written to
   actions: write  # lets the job start itself again on a fresh server if esx.et was unreachable
 
 concurrency:
@@ -73,6 +78,8 @@ jobs:
       REPORT_TARGETS: ${{ vars.REPORT_TARGETS }}
       REPORTS_AUTOPUBLISH: ${{ vars.REPORTS_AUTOPUBLISH }}
       PYTHONIOENCODING: utf-8
+      BIRRN_DATA_DIR: ${{ github.workspace }}/store
+      DATA_REPO: ${{ vars.DATA_REPO || format('{0}-data', github.repository) }}
       # >>> API keys are added HERE, via the repo's Secrets (never in this file). <<<
       # Settings -> Secrets and variables -> Actions -> New repository secret
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -93,6 +100,22 @@ jobs:
           python-version: "3.12"
           cache: pip # reuses downloaded packages between runs (faster starts)
 
+      - name: Check the data repository token
+        env:
+          HAS_TOKEN: ${{ secrets.DATA_REPO_TOKEN != '' }}
+        run: |
+          if [ "$HAS_TOKEN" != "true" ]; then
+            echo "::error::DATA_REPO_TOKEN secret is missing - the bot needs it to read and save data in $DATA_REPO."
+            exit 1
+          fi
+
+      - name: Check out the private data repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_REPO_TOKEN }}
+          path: store
+
       - run: pip install -r requirements.txt
 
       - name: Fetch prices and post
@@ -103,17 +126,17 @@ jobs:
           case "$MODE" in
             snapshot)                           # 9:00 AM: pre-opening post (last close)
               echo "Pre-opening post."
-              python esx_bot.py --send telegram --session preopen --csv data/prices.csv ;;
+              python esx_bot.py --send telegram --session preopen --csv "$BIRRN_DATA_DIR/data/prices.csv" ;;
             hourly)                             # 9:35 AM = opening, 10 AM-3 PM = hourly
               if [ "$HOUR" -lt 10 ]; then SESSION=opening; else SESSION=hourly; fi
               echo "Trading-hours post ($SESSION), only if prices changed."
-              python esx_bot.py --send telegram --skip-if-unchanged --session $SESSION --csv data/prices.csv ;;
+              python esx_bot.py --send telegram --skip-if-unchanged --session $SESSION --csv "$BIRRN_DATA_DIR/data/prices.csv" ;;
             recap|report)                       # buttons: handled by the steps below, no price post
               echo "$MODE only: no price post." ;;
             *)                                  # close (3:45 PM) or the Run workflow button
               echo "Closing post."
               # Telegram only for now. LinkedIn and X are on hold: change to "--send all" to resume.
-              python esx_bot.py --send telegram --session closing --csv data/prices.csv ;;
+              python esx_bot.py --send telegram --session closing --csv "$BIRRN_DATA_DIR/data/prices.csv" ;;
           esac
           code=$?
           echo "code=$code" >> "$GITHUB_OUTPUT"
@@ -214,20 +237,19 @@ jobs:
           if [ "$PUBLISH" = "true" ]; then args+=(--publish); fi
           python reports.py "${args[@]}"
 
-      # Committing each run keeps the template rotation going between runs, builds your
-      # price history, and counts as repo activity (GitHub pauses schedules after 60 idle days).
-      # data/published.json remembers what was already posted, so retries never double-post.
-      # (debug/ is deliberately NOT added here, so snapshots never get committed.)
-      - name: Save rotation state, price history and reports
+      # Saved to the PRIVATE data repository only: template rotation, price history, what was
+      # posted (data/published.json, so retries never double-post), recap images and reports.
+      # (debug/ is in the code checkout, not ./store, so snapshots are never saved.)
+      - name: Save price history, state and reports (private data repo)
         if: always() # keep history + rotation even if one platform failed
+        working-directory: store
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .esx_post_state.json data/prices.csv data/published.json 2>/dev/null || true
-          if [ -d reports ]; then git add reports; fi
-          git diff --cached --quiet || git commit -m "ESX snapshot $(date -u '+%F %H:%M') UTC"
-          for i in 1 2 3; do  # in case you edited files on GitHub during the run
-            git pull --rebase --quiet && git push && break
+          git add -A .
+          git diff --cached --quiet || git commit -q -m "ESX snapshot $(date -u '+%F %H:%M') UTC"
+          for i in 1 2 3; do
+            git pull --rebase --quiet && git push --quiet && break
             sleep 5
           done
 

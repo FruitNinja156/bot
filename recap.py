@@ -36,7 +36,8 @@ import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.patches import FancyBboxPatch  # noqa: E402
 
 import design as D  # noqa: E402
-from market import EAT, RATES, by_day, closes, is_equity, kind, load_history, trading_closes  # noqa: E402,F401
+from market import (EAT, PRICES_CSV, RATES, REPORTS_DIR, by_day, closes, is_equity, kind,  # noqa: E402,F401
+                    load_history, trading_closes)
 
 HANDLE = "@BirrN_Official"
 LINK = "t.me/BirrN_Official"
@@ -559,8 +560,8 @@ def main():
     p.add_argument("--catch-up", action="store_true", help="pre-opening run: last week's recap if it was missed")
     p.add_argument("--publish", action="store_true", help="also post what was built (see RECAP_TARGETS)")
     p.add_argument("--date", help="YYYY-MM-DD (default: today in Ethiopia)")
-    p.add_argument("--csv", default="data/prices.csv", help="price history file")
-    p.add_argument("--out", default="reports", help="folder to save images and captions in")
+    p.add_argument("--csv", default=PRICES_CSV, help="price history file")
+    p.add_argument("--out", default=REPORTS_DIR, help="folder to save images in")
     a = p.parse_args()
     if not (a.daily or a.weekly or a.auto or a.catch_up):
         p.error("choose --daily, --weekly, --auto or --catch-up")
