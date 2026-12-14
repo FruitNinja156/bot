@@ -66,6 +66,25 @@ def build(rows, now, session, csv_path=None, last=None):
 
     L = [f"<b>{icon} {title}</b>",
          f"{local:%a %d %b %Y} · {clock(now)} EAT" + (f" · {sub}" if sub else ""), ""]
+
+    same_day = bool(last and last.get("date") == local.date().isoformat() and last.get("prices"))
+    changed = []
+    if same_day:
+        before = last["prices"]
+        changed = [r["symbol"] for r in eq if r["symbol"] in before and abs(before[r["symbol"]] - r["price"]) > 1e-9]
+        label = last.get("label") or "previous"
+        since = "the last close" if label == "last close" else label
+
+    if session in ("opening", "hourly") and same_day and not changed:
+        # Quiet hour: say so up front, then a compact snapshot of where prices stand.
+        u = sum(r["change_pct"] > 0 for r in movers)
+        L += [f"⏸️ <b>Quiet hour: no price changes since {since}</b>", "",
+              f"<b>Today so far:</b> ▲ {u} up · {len(still)} flat · ▼ {len(movers) - u} down",
+              "<b>Prices (ETB)</b>",
+              "  ·  ".join(f"{r['symbol']} {r['price']:,.2f}" for r in movers + still), ""]
+        _tail(L, rows)
+        return _render(L)
+
     if movers:
         L.append(f"<b>{moved_head} · {len(movers)}</b>")
         L += [f"{'🟢' if r['change_pct'] > 0 else '🔴'} <b>{r['symbol']}</b>  {r['price']:,.2f}  {_pct(r['change_pct'])}"
@@ -77,11 +96,8 @@ def build(rows, now, session, csv_path=None, last=None):
         L.append("")
 
     # what changed since the previous post (same day, not for the pre-opening post)
-    if session != "preopen" and last and last.get("date") == local.date().isoformat() and last.get("prices"):
-        before = last["prices"]
-        changed = [r["symbol"] for r in eq if r["symbol"] in before and abs(before[r["symbol"]] - r["price"]) > 1e-9]
-        label = last.get("label") or "previous"
-        since = "the last close" if label == "last close" else f"the {label} update"
+    if session != "preopen" and same_day:
+        since = since if since == "the last close" else f"the {since} update"
         if not changed:
             L.append(f"🔄 No price changes since {since}")
         elif len(changed) <= 3:
@@ -90,6 +106,12 @@ def build(rows, now, session, csv_path=None, last=None):
             L.append(f"🔄 {len(changed)} price changes since {since}")
         L.append("")
 
+    _tail(L, rows)
+    return _render(L)
+
+
+def _tail(L, rows):
+    """Interbank rate, T-bill summary and the source line - the same on every post."""
     for r in rows:
         if kind(r["symbol"]) == "rate":
             L.append(f"🏦 Interbank rate: {r['price']:.2f}%")
@@ -99,6 +121,8 @@ def build(rows, now, session, csv_path=None, last=None):
         L.append(f"🏛️ T-bills: {len(tbills)} listed · " + (f"{n} with a price change" if n else "no changes"))
     L += ["", "<i>BirrN · ESX ticker · Not investment advice</i>"]
 
+
+def _render(L):
     tg = "\n".join(html.escape(x, quote=False).replace("&lt;b&gt;", "<b>").replace("&lt;/b&gt;", "</b>")
                    .replace("&lt;i&gt;", "<i>").replace("&lt;/i&gt;", "</i>") for x in L).strip()
     plain = "\n".join(re.sub(r"</?[bi]>", "", x) for x in L).strip()

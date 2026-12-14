@@ -8,7 +8,8 @@ on:
   #                             + a monthly/quarterly/half-year/annual PDF report when one is due
   #   9:35 AM EAT   hourly    -> 🔔 OPENING post (any hourly run before 10:00 EAT)
   #   10 AM-3 PM    hourly    -> ⏱️ HOURLY UPDATE posts
-  #   (opening + hourly posts are skipped if prices haven't changed since the last post)
+  #   (opening + hourly: one post per clock hour, changed or not; a quiet hour gets a short
+  #    "no price changes since ..." layout. Pre-opening and close: once a day.)
   #   3:45 PM EAT   close     -> 🏁 CLOSING post (Telegram), always posts
   #                             + daily recap image posted (not on holidays)
   #                             + weekly recap image posted on Fridays
@@ -46,6 +47,10 @@ on:
         description: "recap/report mode only: also post the images/PDF"
         type: boolean
         default: false
+      force:
+        description: "Manual test: post even if this hour (or today's pre-opening/close) was already posted"
+        type: boolean
+        default: false
       attempt:
         description: "Leave as 1. Used by the bot itself to retry on a fresh server if esx.et is unreachable."
         default: "1"
@@ -74,6 +79,7 @@ jobs:
       ATTEMPT: ${{ inputs.attempt }}
       PERIOD: ${{ inputs.period }}
       PUBLISH: ${{ inputs.publish }}
+      FORCE: ${{ inputs.force }}
       RECAP_TARGETS: ${{ vars.RECAP_TARGETS }}
       REPORT_TARGETS: ${{ vars.REPORT_TARGETS }}
       REPORTS_AUTOPUBLISH: ${{ vars.REPORTS_AUTOPUBLISH }}
@@ -123,20 +129,21 @@ jobs:
         run: |
           set +e   # capture the bot's exit code (see the table at the top)
           HOUR=$(TZ=Africa/Addis_Ababa date +%-H)   # current hour in Ethiopia, e.g. 9 or 14
+          EXTRA=""; if [ "$FORCE" = "true" ]; then EXTRA="--force"; fi
           case "$MODE" in
             snapshot)                           # 9:00 AM: pre-opening post (last close)
               echo "Pre-opening post."
-              python esx_bot.py --send telegram --session preopen --csv "$BIRRN_DATA_DIR/data/prices.csv" ;;
+              python esx_bot.py --send telegram --session preopen --csv "$BIRRN_DATA_DIR/data/prices.csv" $EXTRA ;;
             hourly)                             # 9:35 AM = opening, 10 AM-3 PM = hourly
               if [ "$HOUR" -lt 10 ]; then SESSION=opening; else SESSION=hourly; fi
-              echo "Trading-hours post ($SESSION), only if prices changed."
-              python esx_bot.py --send telegram --skip-if-unchanged --session $SESSION --csv "$BIRRN_DATA_DIR/data/prices.csv" ;;
+              echo "Trading-hours post ($SESSION): one per clock hour, changed or not."
+              python esx_bot.py --send telegram --session $SESSION --csv "$BIRRN_DATA_DIR/data/prices.csv" $EXTRA ;;
             recap|report)                       # buttons: handled by the steps below, no price post
               echo "$MODE only: no price post." ;;
             *)                                  # close (3:45 PM) or the Run workflow button
               echo "Closing post."
               # Telegram only for now. LinkedIn and X are on hold: change to "--send all" to resume.
-              python esx_bot.py --send telegram --session closing --csv "$BIRRN_DATA_DIR/data/prices.csv" ;;
+              python esx_bot.py --send telegram --session closing --csv "$BIRRN_DATA_DIR/data/prices.csv" $EXTRA ;;
           esac
           code=$?
           echo "code=$code" >> "$GITHUB_OUTPUT"

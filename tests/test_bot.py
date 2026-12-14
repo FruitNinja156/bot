@@ -336,24 +336,41 @@ def test_text_post_layout(history):
     assert "Moved in the last session · 2" in tg and "🔄" not in tg
 
 
-def test_post_gating_through_a_morning(tmp_path, monkeypatch):
+def test_post_gating_through_a_day(tmp_path, monkeypatch):
     import argparse
     monkeypatch.setattr(bot, "STATE_FILE", str(tmp_path / "state.json"))
     sent = []
     monkeypatch.setattr(bot, "send_everywhere", lambda posts, targets: sent.append(posts["full"].split("\n")[0]))
 
-    def run(session, price, chg=0.0, hhmm=(6, 0), skip=False):
-        args = argparse.Namespace(session=session, send=["telegram"], skip_if_unchanged=skip, post=False,
-                                  template=None, csv=None)
+    def run(session, price, chg=0.0, hhmm=(6, 0), force=False):
+        args = argparse.Namespace(session=session, send=["telegram"], skip_if_unchanged=False, post=False,
+                                  template=None, csv=None, force=force)
         rows = [{"symbol": "AAA", "price": price, "change_pct": chg}, {"symbol": "IBMM", "price": 14.0, "change_pct": 0}]
         bot._regular_update(rows, datetime(2026, 12, 14, *hhmm, tzinfo=timezone.utc), args)
 
     run("preopen", 100, 2.0, (6, 15))
-    run("preopen", 100, 2.0, (6, 30))                 # triggered again: not reposted
-    run("opening", 100, 0.0, (6, 35), skip=True)      # only the % field reset: not news
-    run("opening", 101, 1.0, (6, 45), skip=True)      # first real move: Market Open
-    run("opening", 102, 2.0, (6, 50), skip=True)      # later move before 10 AM: an update, not a 2nd open
-    run("hourly", 102, 2.0, (8, 0), skip=True)        # unchanged: skipped
-    run("closing", 102, 2.0, (12, 45))
-    run("closing", 102, 2.0, (12, 50))                # triggered again: not reposted
-    assert sent == ["🌅 ESX Pre-Opening", "🔔 ESX Market Open", "⏱️ ESX Market Update", "🏁 ESX Market Close"]
+    run("preopen", 100, 2.0, (6, 30))                 # triggered again: once a day
+    run("opening", 100, 0.0, (6, 35))                 # 9:35 AM: Market Open posts even with no trades
+    run("opening", 101, 1.0, (6, 45))                 # 9:45 AM: same clock hour -> not again
+    run("hourly", 101, 1.0, (7, 0))                   # 10 AM: posts (moved since 9:35)
+    run("hourly", 101, 1.0, (8, 0))                   # 11 AM: posts even though nothing changed
+    run("hourly", 101, 1.0, (8, 4))                   # retry in the same hour: not again
+    run("hourly", 101, 1.0, (8, 20), force=True)      # manual test with force: posts
+    run("closing", 101, 1.0, (12, 45))
+    run("closing", 101, 1.0, (12, 50))                # triggered again: once a day
+    assert sent == ["🌅 ESX Pre-Opening", "🔔 ESX Market Open", "⏱️ ESX Market Update", "⏱️ ESX Market Update",
+                    "⏱️ ESX Market Update", "🏁 ESX Market Close"]
+
+
+def test_quiet_hour_layout():
+    import textpost
+    now = datetime(2026, 12, 14, 9, 0, tzinfo=timezone.utc)  # 12:00 PM EAT
+    rows = [{"symbol": "AAA", "price": 121.0, "change_pct": 0.83}, {"symbol": "CCC", "price": 50.0, "change_pct": 0.0},
+            {"symbol": "IBMM", "price": 14.0, "change_pct": 0.0}]
+    last = {"prices": {"AAA": 121.0, "CCC": 50.0}, "label": "11:00 AM", "date": "2026-12-14"}
+    tg, plain = textpost.build(rows, now, "hourly", None, last)
+    assert "⏸️ <b>Quiet hour: no price changes since 11:00 AM</b>" in tg
+    assert "Today so far: ▲ 1 up · 1 flat · ▼ 0 down" in plain and "AAA 121.00  ·  CCC 50.00" in plain
+    assert "Moving today" not in plain and "Interbank rate: 14.00%" in plain
+    tg, _ = textpost.build(rows, now, "closing", None, last)  # the close always gets the full layout
+    assert "Moved today · 1" in tg and "Quiet hour" not in tg

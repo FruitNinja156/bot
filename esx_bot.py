@@ -830,21 +830,28 @@ def run_once(client, args):
 def _regular_update(rows, now, args):
     import textpost
     state = _load_state()
-    today = now.astimezone(POST_TZ).date().isoformat()
+    local = now.astimezone(POST_TZ)
+    today = local.date().isoformat()
+    this_hour = f"{today} {local:%H}"
     posted_on = state.get("posted_on") or {}
     session = args.session
     sending = args.send is not None
+    guard = sending and not getattr(args, "force", False)  # --force: manual tests always post
     # Pre-opening and closing go out once a day, however often the job is triggered.
-    if sending and session in ("preopen", "closing") and posted_on.get(session) == today:
+    if guard and session in ("preopen", "closing") and posted_on.get(session) == today:
         print(f"{session} post already sent today - saved, not posted.")
         return
     key = textpost.price_key(rows)
-    if sending and args.skip_if_unchanged and state.get("last_prices") == key:
+    if guard and args.skip_if_unchanged and state.get("last_prices") == key:
         print("Equity prices and the interbank rate are unchanged since the last post - saved, not posted.")
         return
     # 'Market Open' only for the first live post of the day; later ones are updates.
     if session == "opening" and posted_on.get("opening") == today:
         session = "hourly"
+    # Trading-hours posts: one per clock hour (Market Open counts as its hour), changed or not.
+    if guard and session in ("opening", "hourly") and posted_on.get("hour") == this_hour:
+        print(f"Already posted in the {local:%I %p} hour - saved, not posted.")
+        return
     if args.post or sending:
         last = None
         if state.get("last_prices"):
@@ -863,6 +870,8 @@ def _regular_update(rows, now, args):
                 st["last_label"] = "last close" if session == "preopen" else textpost.clock(now)
                 st["last_date"] = today
                 st.setdefault("posted_on", {})[session] = today
+                if session in ("opening", "hourly"):
+                    st["posted_on"]["hour"] = this_hour
                 _save_state(st)
                 remember_posted(rows)
             try:
@@ -886,6 +895,8 @@ def main():
     p.add_argument("--send", nargs="*", metavar="PLATFORM",
                    help="post the message: --send (Telegram), --send linkedin, --send x, "
                         "--send telegram x ..., or --send all (every configured platform)")
+    p.add_argument("--force", action="store_true",
+                   help="with --send, post even if this session/hour was already posted (manual tests)")
     p.add_argument("--skip-if-unchanged", action="store_true",
                    help="with --send, don't post if prices are identical to the last post")
     p.add_argument("--session", choices=list(SESSIONS),
