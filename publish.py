@@ -116,6 +116,21 @@ def telegram_photo(path, caption):
                           files={"photo": (os.path.basename(path), f, "image/png")})
 
 
+def telegram_album(paths, caption):
+    """Up to 10 images as one swipeable Telegram album; the caption sits under the first."""
+    import json as _json
+    paths = list(paths)[:10]
+    handles = [open(p, "rb") for p in paths]
+    try:
+        media = [{"type": "photo", "media": f"attach://p{i}", **({"caption": _short(caption, TELEGRAM_CAPTION_MAX)}
+                                                                if i == 0 else {})} for i in range(len(paths))]
+        files = {f"p{i}": (os.path.basename(p), h, "image/png") for i, (p, h) in enumerate(zip(paths, handles))}
+        bot.telegram_call("sendMediaGroup", {"media": _json.dumps(media)}, files=files, timeout=180)
+    finally:
+        for h in handles:
+            h.close()
+
+
 def telegram_document(path, caption):
     with open(path, "rb") as f:
         bot.telegram_call("sendDocument", {"caption": _short(caption, TELEGRAM_CAPTION_MAX)},
@@ -183,23 +198,30 @@ def _unknown(name):
     raise PublishError(f"unknown platform {name} (use telegram, linkedin, x or all)")
 
 
-def publish(key, image, caption, targets=("all",), document=None, title=None, alt=None, caption_x=None):
+def publish(key, image, caption, targets=("all",), document=None, title=None, alt=None, caption_x=None,
+            images=None, li_document=None):
     """Send one item everywhere it hasn't been sent yet. Returns True when every target has it.
-    image: PNG (required). document: optional PDF. caption_x: shorter text for X (default: caption,
-    shortened). One failing platform doesn't stop the others."""
-    if not os.path.exists(image) or (document and not os.path.exists(document)):
+    image: PNG (required; the one image for X / single posts). images: several PNGs, sent to
+    Telegram as an album. document: optional PDF (Telegram document; LinkedIn document post unless
+    li_document is given). caption_x: shorter text for X. One failing platform doesn't stop the others."""
+    files = [image] + list(images or []) + [p for p in (document, li_document) if p]
+    if not all(os.path.exists(p) for p in files):
         raise PublishError(f"Nothing to publish for {key}: file missing.")
     targets = bot.resolve_targets(list(targets))
     alt = alt or caption.split("\n")[0]
     steps = []  # (step id, function)
     for name in targets:
         if name == "telegram":
-            steps.append(("telegram:photo", lambda: telegram_photo(image, caption)))
+            if images and len(images) > 1:
+                steps.append(("telegram:album", lambda: telegram_album(images, caption)))
+            else:
+                steps.append(("telegram:photo", lambda: telegram_photo(image, caption)))
             if document:
                 steps.append(("telegram:document",
                               lambda: telegram_document(document, f"📄 {title or 'Full report'} (PDF)")))
         elif name == "linkedin":
-            steps.append(("linkedin", (lambda: linkedin_document(document, caption, title or alt)) if document
+            li_doc = li_document or document
+            steps.append(("linkedin", (lambda: linkedin_document(li_doc, caption, title or alt)) if li_doc
                           else (lambda: linkedin_image(image, caption, alt))))
         elif name == "x":
             steps.append(("x", lambda: x_image(image, caption_x or caption)))

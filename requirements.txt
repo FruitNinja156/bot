@@ -1,6 +1,5 @@
 # Ranges are capped at the next major version so an incompatible release can't break the bot.
 requests>=2.32,<3
 requests-oauthlib>=2.0,<3   # only used for posting to X
-matplotlib>=3.8,<4          # recap images, report charts (brings Pillow, used to shrink PNGs)
-reportlab>=4.2,<5           # PDF reports
+matplotlib>=3.8,<4          # images, charts and the PDF reports (brings Pillow, used to shrink PNGs)
 segno>=1.6,<2               # QR codes (Telegram / LinkedIn) on the posted images

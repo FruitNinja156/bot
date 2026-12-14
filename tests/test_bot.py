@@ -181,15 +181,39 @@ def test_recap_skips_posting_on_holiday(history, tmp_path, monkeypatch):
     assert posted == ["daily:2026-11-30"]
 
 
-def test_report_builds_pdf_card_and_caption(history, tmp_path):
+def test_report_builds_print_pdf_and_carousel(history, tmp_path):
     import reports
-    r, pdf, png, full, short = reports.build(market.load_history(history), A.parse_period("2026-11"),
-                                             str(tmp_path), date(2026, 12, 1))
-    assert os.path.getsize(pdf) > 50_000 and os.path.getsize(png) > 10_000
-    with open(pdf, "rb") as f:
-        assert f.read().count(b"/Type /Page") - 1 >= 9  # ~10 pages ("/Type /Pages" counted once)
-    assert "ESX Monthly Report" in full and "not investment advice" in full
-    assert bot.x_length(publish.fit_x(short)) <= 280
+    b = reports.build(market.load_history(history), A.parse_period("2026-11"), str(tmp_path), date(2026, 12, 1))
+    assert len(b.slides) == reports.N_SLIDES and all(os.path.getsize(p) > 20_000 for p in b.slides)
+    for pdf, pages in ((b.pdf, 10), (b.carousel, reports.N_SLIDES)):
+        with open(pdf, "rb") as f:
+            data = f.read()
+        assert data.startswith(b"%PDF")
+        assert data.count(b"/Type /Page") - data.count(b"/Type /Pages") == pages
+    assert "ESX Monthly Report" in b.full and "not investment advice" in b.full
+    assert bot.x_length(publish.fit_x(b.short)) <= 280
+    assert not list(tmp_path.rglob("*.txt"))
+
+
+def test_telegram_album_request(tmp_path, monkeypatch):
+    monkeypatch.setattr(bot, "TELEGRAM_BOT_TOKEN", "1:t")
+    monkeypatch.setattr(bot, "TELEGRAM_CHAT_ID", "@c")
+    imgs = []
+    for i in range(3):
+        p = tmp_path / f"{i}.png"
+        p.write_bytes(b"png")
+        imgs.append(str(p))
+    seen = {}
+
+    def post(url, data=None, files=None, timeout=None):
+        seen.update(url=url, data=data, files=sorted(files))
+        return FakeResp(200, {"ok": True, "result": []})
+    monkeypatch.setattr(bot.requests, "post", post)
+    publish.telegram_album(imgs, "caption")
+    import json as _j
+    media = _j.loads(seen["data"]["media"])
+    assert seen["url"].endswith("/sendMediaGroup") and seen["files"] == ["p0", "p1", "p2"]
+    assert media[0]["caption"] == "caption" and "caption" not in media[1]
 
 
 def test_due_logic(history, tmp_path, monkeypatch):

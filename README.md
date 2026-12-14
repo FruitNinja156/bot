@@ -22,11 +22,15 @@ the day's prices are identical to the previous close.
 
 **Weekly recap** – posted on Friday after the daily one. If Friday's run failed, Monday's 9:00 run posts it.
 
-**PDF reports** (`reports.py`) – about 10 pages each: cover, executive summary written from the
-numbers, equal-weighted ESX index and market breadth, equity performance table, price paths, risk
-(volatility, drawdown), correlation and week-by-week / month-by-month heat map, interbank rate and
-T-bills, new listings, the longer-term view since data started, and methodology + disclaimer.
-Each comes with a 1080×1350 summary card. Captions are built when posting; no caption files are saved.
+**Reports** (`reports.py`) come in two formats:
+- **Carousel** – 7 midnight slides (1080×1350): cover, at a glance, index, top movers, price board,
+  rates & T-bills, and a closing slide with QR codes. Posted to Telegram as one album; also saved as
+  `<period>-carousel.pdf`, which LinkedIn shows as a swipeable document post.
+- **Print PDF** – 10 A4 pages with a navy guilloche cover and white pages: summary, index & breadth,
+  equity performance (with closing ranges), price paths, risk, activity & returns, rates & T-bills,
+  longer-term view, methodology + disclaimer. Every page headline states its finding.
+
+Captions are built when posting; no caption files are saved.
 
 | Report | Covers | Goes out |
 |---|---|---|
@@ -45,7 +49,7 @@ Where things are posted:
 | | Telegram | LinkedIn | X |
 |---|---|---|---|
 | Recap image | photo + caption | image post | image + short caption |
-| PDF report | summary card + the PDF file | document post (swipeable PDF carousel) | summary card + short caption |
+| Report | slide album + the print PDF | carousel PDF as a document post | cover slide + short caption |
 
 Everything posted is recorded in `data/published.json`, so a re-run or retry never posts the same
 item twice to the same platform.
@@ -100,7 +104,7 @@ expired LinkedIn token (not retried, so nothing is posted twice).
 | `design.py` | the midnight look: colours, guilloche ornaments, Inter typeface, Telegram/LinkedIn QR codes (links set at the top) |
 | `assets/fonts/` | Inter typeface (SIL Open Font Licence, see `OFL-LICENSE.txt`) |
 | `analytics.py` | period statistics (index, returns, volatility, drawdown, breadth, correlation) |
-| `reports.py` | PDF reports, summary cards, "what's due" logic |
+| `reports.py` | report carousel slides, print PDF, "what's due" logic |
 | `publish.py` | image/PDF posting to Telegram, LinkedIn, X, with double-post protection |
 | `tests/` | offline tests (run automatically on GitHub when code changes) |
 

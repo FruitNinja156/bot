@@ -88,7 +88,7 @@ them.
 
 ---
 
-## 4. Report and recap redesign — recap images DONE (midnight + guilloche, Inter, QR codes); PDF reports and their summary card still to do
+## 4. Report and recap redesign — DONE (recap images; report carousel + A4 print PDF). Hourly text posts still to review
 
 **Goal:** easier to read and more informative, on a phone (Telegram readers) as well as printed.
 **Start the implementation by loading the `dataviz` skill**, and the `pdf` skill for the PDF
