@@ -322,13 +322,18 @@ def test_text_post_layout(history):
     import textpost
     now = datetime(2026, 11, 30, 8, 0, tzinfo=timezone.utc)  # 11:00 AM EAT
     rows = [{"symbol": "AAA", "price": 121.0, "change_pct": 0.83}, {"symbol": "BBB", "price": 179.0, "change_pct": -0.5},
+            {"symbol": "CCC", "price": 50.0, "change_pct": 0.0},
             {"symbol": "IBMM", "price": 14.0, "change_pct": 0.0}, {"symbol": "TBL91D270311", "price": 1000.0, "change_pct": 0}]
-    last = {"prices": {"AAA": 120.0, "BBB": 179.0}, "label": "10:00 AM", "date": "2026-11-30"}
+    last = {"prices": {"AAA": 120.0, "BBB": 179.0, "CCC": 50.0}, "label": "10:00 AM", "date": "2026-11-30"}
     tg, plain = textpost.build(rows, now, "hourly", history, last)
-    assert tg.startswith("<b>⏱️ ESX Market Update</b>") and "<pre>" in tg and "Index" not in tg
-    assert "Since the 10:00 AM update" in plain and "AAA  120.00 → 121.00 ▲" in plain
-    assert "TBL91D270311" not in tg.split("🏛️")[0]          # T-bills only in their summary line
-    assert "Interbank rate (IBMM): 14.00%" in plain and "<" not in plain
+    assert tg.startswith("<b>⏱️ ESX Market Update</b>") and "Index" not in tg
+    assert "<b>Moving today · 2</b>" in tg and "🟢 <b>AAA</b>  121.00  ▲ 0.83%" in tg and "🔴 <b>BBB</b>" in tg
+    assert "Unchanged · 1" in plain and "CCC 50.00" in plain
+    assert "🔄 Since the 10:00 AM update: AAA moved" in plain
+    assert "TBL91D270311" not in tg and "T-bills: 1 listed · no changes" in plain
+    assert "Interbank rate: 14.00%" in plain and "<" not in plain
+    tg, _ = textpost.build(rows, now, "preopen", history, last)
+    assert "Moved in the last session · 2" in tg and "🔄" not in tg
 
 
 def test_post_gating_through_a_morning(tmp_path, monkeypatch):

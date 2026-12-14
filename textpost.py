@@ -1,33 +1,36 @@
 """
-textpost.py - the hourly text posts (pre-opening, market open, updates, close).
+textpost.py - the hourly text posts (pre-opening, market open, updates, close), "movers first":
 
-Layout (Telegram, HTML):
-    🏁 ESX Market Close
-    Mon 14 Dec 2026 · 3:45 PM EAT · Final prices of the day
+    ⏱️ ESX Market Update
+    Mon 14 Dec 2026 · 11:08 AM EAT
 
-    🟢 1 up · ⚪ 2 flat · 🔴 5 down
-
-    🔄 Since the 2:00 PM update
-    ABAYB  1,310.00 → 1,302.32 ▼
-
-    Equity      Close   Change      <- aligned (monospace) price board, equities only
-    GDAB     1,060.00  ▲ 0.06%
+    Moving today · 5
+    🟢 ABAYB  1,390.00  ▲ 6.73%
+    🟢 TELE  410.00  ▲ 1.82%
     ...
-    🏦 Interbank rate (IBMM): 17.00%
-    🏛️ T-bills: 5 listed · no price changes
+    Unchanged · 3
+    WGBX 1,070.00  ·  GDAB 1,060.00  ·  SIDAX 1,300.00
 
-The same content as plain text is used for LinkedIn. Everything is descriptive, never advice.
+    🔄 6 price changes since the 10:00 AM update
+
+    🏦 Interbank rate: 14.00%
+    🏛️ T-bills: 5 listed · no changes
+
+    BirrN · ESX ticker · Not investment advice
+
+Equities only in the lists; no index (ESX doesn't publish one). Telegram gets HTML (bold
+headings), LinkedIn the same text without tags. Everything is descriptive, never advice.
 """
 import html
-import os
+import re
 
-from market import EAT, by_day, kind, load_history, trading_closes
+from market import EAT, kind
 
-HEADERS = {
-    "preopen": ("🌅", "ESX Pre-Opening", "Prices from the last close"),
-    "opening": ("🔔", "ESX Market Open", "First prices of the session"),
-    "hourly": ("⏱️", "ESX Market Update", "Prices during trading"),
-    "closing": ("🏁", "ESX Market Close", "Final prices of the day"),
+HEADERS = {  # icon, title, subtitle, heading for the stocks that moved
+    "preopen": ("🌅", "ESX Pre-Opening", "Prices from the last close", "Moved in the last session"),
+    "opening": ("🔔", "ESX Market Open", "First prices of the session", "Moving today"),
+    "hourly": ("⏱️", "ESX Market Update", None, "Moving today"),
+    "closing": ("🏁", "ESX Market Close", "Final prices of the day", "Moved today"),
 }
 
 
@@ -43,104 +46,60 @@ def price_key(rows):
     return {r["symbol"]: r["price"] for r in rows if kind(r["symbol"]) in ("equity", "rate")}
 
 
-def _arrow(v):
-    return "▲" if v > 0.004 else "▼" if v < -0.004 else ""
+def _moved(v):
+    return abs(v) >= 0.005
 
 
 def _pct(v):
-    return f"{_arrow(v)} {abs(v):.2f}%".strip() if abs(v) >= 0.005 else "0.00%"
-
-
-def index_now(csv_path):
-    """(level, change %, day of that level) of the ESX equal-weighted equity index, from the saved
-    history (which already includes this run's prices). None if there isn't enough history."""
-    if not csv_path or not os.path.exists(csv_path):
-        return None
-    try:
-        import analytics
-        tc = trading_closes(by_day(load_history(csv_path)))
-        prices = {d: {s: v[0] for s, v in data.items()} for d, data in tc.items()}
-        if len(prices) < 2:
-            return None
-        _, entry = analytics._entry_days(prices)
-        syms = sorted({s for p in prices.values() for s in p if kind(s) == "equity"})
-        levels = analytics._ew_index(prices, list(prices), syms, entry)[0]
-        (_, l0), (d1, l1) = levels[-2], levels[-1]
-        return l1, (l1 / l0 - 1) * 100, d1
-    except Exception:  # noqa: BLE001 - the index line is a bonus; never block a price post
-        return None
+    return f"{'▲' if v > 0 else '▼'} {abs(v):.2f}%" if _moved(v) else "0.00%"
 
 
 def build(rows, now, session, csv_path=None, last=None):
     """Return (telegram_html, plain_text). last = {"prices": {...}, "label": "10:00 AM", "date": "YYYY-MM-DD"}
-    describes the previous post, for the 'Since the ... update' block."""
+    describes the previous post, for the 'since the ... update' line. csv_path is unused (kept for
+    compatibility)."""
     local = now.astimezone(EAT)
-    icon, title, sub = HEADERS.get(session or "hourly", HEADERS["hourly"])
-    eq = sorted([r for r in rows if kind(r["symbol"]) == "equity"], key=lambda r: -r["change_pct"])
-    rates = [r for r in rows if kind(r["symbol"]) == "rate"]
-    tbills = [r for r in rows if kind(r["symbol"]) == "tbill"]
+    icon, title, sub, moved_head = HEADERS.get(session or "hourly", HEADERS["hourly"])
+    eq = [r for r in rows if kind(r["symbol"]) == "equity"]
+    movers = sorted([r for r in eq if _moved(r["change_pct"])], key=lambda r: -r["change_pct"])
+    still = [r for r in eq if not _moved(r["change_pct"])]
 
-    H, P = [], []  # telegram (HTML) lines, plain lines
+    L = [f"<b>{icon} {title}</b>",
+         f"{local:%a %d %b %Y} · {clock(now)} EAT" + (f" · {sub}" if sub else ""), ""]
+    if movers:
+        L.append(f"<b>{moved_head} · {len(movers)}</b>")
+        L += [f"{'🟢' if r['change_pct'] > 0 else '🔴'} <b>{r['symbol']}</b>  {r['price']:,.2f}  {_pct(r['change_pct'])}"
+              for r in movers]
+        L.append("")
+    if still:
+        L.append(f"<b>{'Unchanged' if movers else 'No price changes'} · {len(still)}</b>")
+        L.append("  ·  ".join(f"{r['symbol']} {r['price']:,.2f}" for r in still))
+        L.append("")
 
-    def both(h, p=None):
-        H.append(h)
-        P.append(html.unescape(p if p is not None else _strip(h)))
-
-    both(f"<b>{icon} {title}</b>", f"{icon} {title}")
-    both(f"{local:%a %d %b %Y} · {clock(now)} EAT · {sub}")
-    both("")
-
-    # No index line: ESX does not publish an index, so the bot doesn't present one.
-    u = sum(r["change_pct"] > 0.004 for r in eq)
-    d = sum(r["change_pct"] < -0.004 for r in eq)
-    both(f"🟢 {u} up · ⚪ {len(eq) - u - d} flat · 🔴 {d} down")
-
-    # what moved since the previous post (same day only)
+    # what changed since the previous post (same day, not for the pre-opening post)
     if session != "preopen" and last and last.get("date") == local.date().isoformat() and last.get("prices"):
         before = last["prices"]
-        moved = [(r["symbol"], before[r["symbol"]], r["price"]) for r in eq
-                 if r["symbol"] in before and abs(before[r["symbol"]] - r["price"]) > 1e-9]
-        new = [r["symbol"] for r in eq if r["symbol"] not in before]
+        changed = [r["symbol"] for r in eq if r["symbol"] in before and abs(before[r["symbol"]] - r["price"]) > 1e-9]
         label = last.get("label") or "previous"
-        head = "the last close" if label == "last close" else f"the {label} update"
-        both("")
-        if moved or new:
-            both(f"🔄 <b>Since {head}</b>", f"🔄 Since {head}")
-            for s, a, b in sorted(moved, key=lambda m: -abs(m[2] / m[1] - 1))[:6]:
-                both(f"{s}  {a:,.2f} → {b:,.2f} {_arrow(b - a)}")
-            if len(moved) > 6:
-                both(f"…and {len(moved) - 6} more")
-            for s in new:
-                both(f"{s}  newly on the ticker")
+        since = "the last close" if label == "last close" else f"the {label} update"
+        if not changed:
+            L.append(f"🔄 No price changes since {since}")
+        elif len(changed) <= 3:
+            L.append(f"🔄 Since {since}: {', '.join(changed)} moved")
         else:
-            both(f"🔄 No price changes since {head}.")
+            L.append(f"🔄 {len(changed)} price changes since {since}")
+        L.append("")
 
-    # price board
-    both("")
-    w = max([len(r["symbol"]) for r in eq] + [6])
-    board = [f"{'Equity':<{w}} {'Close (ETB)':>11} {'Change':>8}"] + \
-            [f"{r['symbol']:<{w}} {r['price']:>11,.2f} {_pct(r['change_pct']):>8}" for r in eq]
-    H.append("<pre>" + html.escape("\n".join(board)) + "</pre>")
-    P.extend(f"{'🟢' if r['change_pct'] > 0.004 else '🔴' if r['change_pct'] < -0.004 else '⚪'} "
-             f"{r['symbol']}  ETB {r['price']:,.2f}  {_pct(r['change_pct'])}" for r in eq)
-
-    both("")
-    for r in rates:
-        both(f"🏦 Interbank rate ({r['symbol']}): {r['price']:.2f}%")
+    for r in rows:
+        if kind(r["symbol"]) == "rate":
+            L.append(f"🏦 Interbank rate: {r['price']:.2f}%")
+    tbills = [r for r in rows if kind(r["symbol"]) == "tbill"]
     if tbills:
-        moved_tb = [r for r in tbills if abs(r["change_pct"]) >= 0.005]
-        both(f"🏛️ T-bills: {len(tbills)} listed · " +
-             (f"{len(moved_tb)} with a price change" if moved_tb else "no price changes"))
-    if eq:
-        big = max(eq, key=lambda r: abs(r["change_pct"]))
-        if abs(big["change_pct"]) >= 0.005:
-            both(f"⚡ Biggest move: {big['symbol']} {_pct(big['change_pct'])}")
-    both("")
-    both("<i>BirrN · Source: ESX ticker · Not investment advice</i>",
-         "BirrN · Source: ESX ticker · Not investment advice")
-    return "\n".join(H).strip(), "\n".join(P).strip()
+        n = sum(_moved(r["change_pct"]) for r in tbills)
+        L.append(f"🏛️ T-bills: {len(tbills)} listed · " + (f"{n} with a price change" if n else "no changes"))
+    L += ["", "<i>BirrN · ESX ticker · Not investment advice</i>"]
 
-
-def _strip(s):
-    import re
-    return re.sub(r"</?(b|i|pre)>", "", s)
+    tg = "\n".join(html.escape(x, quote=False).replace("&lt;b&gt;", "<b>").replace("&lt;/b&gt;", "</b>")
+                   .replace("&lt;i&gt;", "<i>").replace("&lt;/i&gt;", "</i>") for x in L).strip()
+    plain = "\n".join(re.sub(r"</?[bi]>", "", x) for x in L).strip()
+    return tg, plain
